@@ -5,6 +5,7 @@ import '../models/incoming_call_event.dart';
 class IncomingCallParser {
   static const String typeKey = 'type';
   static const String incomingCallType = 'incoming_call';
+  static const String cancelCallType = 'cancel_call';
 
   /// Determines whether the provided message payload corresponds to an incoming call.
   ///
@@ -13,6 +14,22 @@ class IncomingCallParser {
     if (data == null) return false;
     final type = data[typeKey] ?? data['notification_type'];
     return type == incomingCallType;
+  }
+
+  /// Determines whether the provided message payload corresponds to a call cancellation event.
+  static bool isCancelCall(Map<String, dynamic>? data) {
+    if (data == null) return false;
+    final type = data[typeKey] ?? data['notification_type'] ?? data['action'];
+    return type == cancelCallType ||
+        type == 'call_cancelled' ||
+        type == 'call_canceled';
+  }
+
+  /// Extracts the callId from a call cancellation payload.
+  static String? parseCancelCallId(Map<String, dynamic>? data) {
+    if (data == null) return null;
+    final callId = (data['callId'] ?? data['call_id'] ?? data['id'])?.toString().trim();
+    return (callId != null && callId.isNotEmpty) ? callId : null;
   }
 
   /// Parses and validates incoming-call payload into a strongly typed [IncomingCallEvent].

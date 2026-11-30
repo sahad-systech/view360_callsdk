@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 
@@ -13,6 +14,7 @@ class FCMService {
   final FirebaseMessaging? _messaging;
   final http.Client? _httpClient;
   http.Client? _internalClient;
+  StreamSubscription<String>? _tokenRefreshSubscription;
 
   String? _baseUrl;
   String? _userId;
@@ -265,10 +267,35 @@ class FCMService {
       deviceType: deviceType ?? _deviceType,
       registerToServer: registerToServer,
     );
+
+    _tokenRefreshSubscription?.cancel();
+    try {
+      _tokenRefreshSubscription = _instance.onTokenRefresh.listen((newToken) {
+        log('View360 FCM Token refreshed: $newToken');
+        _fcmToken = newToken;
+        if (registerToServer) {
+          final targetUserId = userId ?? _userId;
+          final targetBaseUrl = baseUrl ?? _baseUrl;
+          if (targetUserId != null && targetBaseUrl != null) {
+            registerTokenToServer(
+              fcmToken: newToken,
+              userId: targetUserId,
+              baseUrl: targetBaseUrl,
+              deviceId: deviceId ?? _deviceId,
+              deviceType: deviceType ?? _deviceType,
+            );
+          }
+        }
+      });
+    } catch (e) {
+      log('View360 FCM onTokenRefresh subscription skipped/error: $e');
+    }
   }
 
   /// Disposes resources used by the service.
   void dispose() {
+    _tokenRefreshSubscription?.cancel();
+    _tokenRefreshSubscription = null;
     _fcmToken = null;
     _internalClient?.close();
     _internalClient = null;

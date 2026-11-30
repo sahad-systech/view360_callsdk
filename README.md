@@ -1,48 +1,119 @@
 # view360_call
 
-A Flutter SDK for handling audio/video calls with LiveKit and Firebase Cloud Messaging (FCM).
+A reusable Flutter SDK for handling audio/video calls with LiveKit, Firebase Cloud Messaging (FCM), and native incoming-call notifications with full-screen lock screen UI.
 
 ## Features
 
-- **FCM Token Retrieval & Backend Registration**: Fetch device FCM tokens and automatically register them with your backend API via `POST /api/users/fcm-token`.
-- **Incoming Call Handling**: Automatically parse incoming-call events from FCM payloads.
-- **Foreground, Background & Terminated States**:
-  - Receive incoming calls while the app is in the foreground (`FirebaseMessaging.onMessage`).
-  - Handle background FCM messages with the top-level static background handler `View360Call.backgroundMessageHandler`.
-  - Handle notification taps when the app is in the background (`FirebaseMessaging.onMessageOpenedApp`).
-  - Handle notification taps when the app is launched from a terminated state (`FirebaseMessaging.getInitialMessage`).
-- **LiveKit Calling**: Join rooms, toggle microphone/mute, and switch speakerphone.
+- **Native Incoming Call Notifications**: Displays high-priority incoming-call UI with full-screen lock screen support on Android and CallKit integration on iOS via `flutter_callkit_incoming`.
+- **FCM Token Retrieval & Backend Registration**: Automatically retrieves the device FCM token and registers it with your backend API via `POST /api/users/fcm-token`.
+- **Automatic Token Refresh Sync**: Listens to `FirebaseMessaging.instance.onTokenRefresh` and auto-syncs rotated tokens with your backend.
+- **Foreground, Background & Terminated Support**:
+  - Receives and handles incoming calls in foreground, background, and killed/terminated states.
+  - Automatically handles user interaction (`Accept`, `Decline`, `Timeout`, `Ended`).
+- **Call Cancellation**: Listens for remote cancellation payloads (`type: "cancel_call"`) and immediately dismisses active incoming-call notifications.
+- **Duplicate Prevention**: Built-in deduplication suppresses repeated FCM push deliveries for the same `callId`.
+- **LiveKit Calling**: Audio/video room connectivity, microphone mute/unmute, and speakerphone toggling.
 
 ---
 
-## Host App Integration
+## Host App Integration Guide
 
-### 1. Register Background Handler in `main()`
+### 1. Android Configuration
 
-The host application remains responsible for Firebase initialization. Register `View360Call.backgroundMessageHandler` before `runApp`:
+#### A. Add Permissions in `android/app/src/main/AndroidManifest.xml`
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <application
+        android:label="YourApp"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+        </activity>
+
+        <!-- Service for Ongoing Calls (Android 14+ compatibility) -->
+        <service
+            android:name="com.hiennv.flutter_callkit_incoming.CallkitIncomingService"
+            android:foregroundServiceType="phoneCall|microphone"
+            android:exported="false" />
+    </application>
+</manifest>
+```
+
+---
+
+### 2. iOS Configuration
+
+#### A. Add Background Modes in `ios/Runner/Info.plist`
+
+```xml
+<key>UIBackgroundModes</key>
+<array>
+    <string>fetch</string>
+    <string>remote-notification</string>
+    <string>voip</string>
+    <string>audio</string>
+</array>
+<key>NSMicrophoneUsageDescription</key>
+<string>This app requires microphone access for audio/video calling.</string>
+<key>NSCameraUsageDescription</key>
+<string>This app requires camera access for video calling.</string>
+```
+
+#### B. Enable Capabilities in Xcode:
+1. Under **Signing & Capabilities**, add **Push Notifications**.
+2. Add **Background Modes** and check:
+   - **Voice over IP**
+   - **Audio, AirPlay, and Picture in Picture**
+   - **Remote notifications**
+
+---
+
+### 3. Flutter `main()` Setup
+
+Register the SDK's background handler in `main()` before `runApp`:
 
 ```dart
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:view360_call/view360_call.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
 
-  // Register the SDK's top-level static background message handler
-  FirebaseMessaging.onBackgroundMessage(
-    View360Call.backgroundMessageHandler,
-  );
+  // Register the SDK's top-level background handler for FCM
+  await View360Call.initializeBackgroundHandler();
 
   runApp(const MyApp());
 }
 ```
 
-### 2. Initialize View360Call and Register FCM Token
+---
 
-Provide `apiBaseUrl` (or let it derive from `serverUrl`), `userId`, and optional `deviceId`:
+### 4. Initializing View360Call in Your Application
 
 ```dart
 import 'package:flutter/material.dart';
@@ -64,30 +135,39 @@ class _CallScreenState extends State<CallScreen> {
 
     call = View360Call(
       config: View360CallConfig(
-        serverUrl: 'wss://your-livekit-url.com',
-        apiBaseUrl: 'https://your-api-backend.com', // Base URL for /api/users/fcm-token
-        userId: 'YOUR_USER_ID_OR_NAME_OR_EMAIL',
-        deviceId: 'optional-device-id',
+        serverUrl: 'wss://livekit.example.com',
+        apiBaseUrl: 'https://backend.example.com',
+        userId: 'user_123',
+        deviceId: 'device_abc',
+        autoConnectOnAccept: true, // Automatically joins room when user accepts
         tokenProvider: ({
           required String roomName,
           required String participantName,
         }) async {
-          // Fetch LiveKit room token from backend
-          return 'livekit-token';
+          // Fetch LiveKit room token from your backend
+          return 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...';
         },
       ),
     );
 
-    // Subscribe to incoming-call events via callback or stream
-    call.onIncomingCall = (IncomingCallEvent event) {
-      debugPrint('Incoming Call ID: ${event.callId}');
-      debugPrint('Caller ID: ${event.callerId}');
-      debugPrint('Receiver ID: ${event.receiverId}');
-      debugPrint('Room Name: ${event.roomName}');
-      debugPrint('Timestamp: ${event.timestamp}');
+    // 1. Listen for user accepting the incoming call
+    call.onCallAccepted = (CallActionEvent action) {
+      debugPrint('Call accepted: ${action.callId} for room: ${action.roomName}');
+      // If autoConnectOnAccept is false, connect manually:
+      // call.connect(roomName: action.roomName!, participantName: 'user_123');
     };
 
-    // Initialize SDK (retrieves FCM token, registers to backend, & registers message listeners)
+    // 2. Listen for user declining the call
+    call.onCallRejected = (CallActionEvent action) {
+      debugPrint('Call rejected: ${action.callId}');
+    };
+
+    // 3. Listen for remote cancellation
+    call.onCallCancelled = (String callId) {
+      debugPrint('Call cancelled by caller: $callId');
+    };
+
+    // 4. Initialize SDK (requests permissions, registers FCM token, sets up listeners)
     call.initialize();
   }
 
@@ -99,8 +179,14 @@ class _CallScreenState extends State<CallScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: Text('View360 Call')),
+    return Scaffold(
+      appBar: AppBar(title: const Text('View360 Call')),
+      body: Center(
+        child: ElevatedButton(
+          onPressed: () => call.disconnect(),
+          child: const Text('Hang Up'),
+        ),
+      ),
     );
   }
 }
@@ -108,59 +194,48 @@ class _CallScreenState extends State<CallScreen> {
 
 ---
 
-## FCM Token Backend Registration API
+## Push Payload Contracts
 
-Upon retrieving the FCM device token, `FCMService` automatically sends a `POST` request to register the token with your backend:
+### 1. Incoming Call Push (High-Priority Data Message)
 
-- **Method**: `POST`
-- **URL**: `/api/users/fcm-token`
-- **Headers**:
-  ```http
-  Content-Type: application/json
-  ```
-- **Request Body**:
-  ```json
-  {
-    "userId": "YOUR_USER_ID_OR_NAME_OR_EMAIL",
-    "fcmToken": "PASTE_DEVICE_FCM_TOKEN",
-    "deviceType": "android",
-    "deviceId": "optional-device-id"
-  }
-  ```
-- **Success Response (200 OK)**:
-  ```json
-  {
-    "success": true,
-    "message": "FCM token registered successfully"
-  }
-  ```
-
-You can also manually register tokens using:
-```dart
-await FCMService.sendTokenToServer(
-  fcmToken: token,
-  userId: 'user-id',
-  baseUrl: 'https://your-api-backend.com',
-  deviceId: 'optional-device-id',
-);
-```
-
----
-
-## Incoming Call Payload Format
-
-The SDK automatically identifies and parses FCM messages containing `type == 'incoming_call'` in their `data` payload:
+FCM message must be sent with `priority: "high"` and a `data` block:
 
 ```json
 {
-  "data": {
-    "type": "incoming_call",
-    "callId": "call-123",
-    "callerId": "user-456",
-    "receiverId": "user-789",
-    "roomName": "room-abc",
-    "timestamp": "2026-11-24T18:00:00.000Z"
+  "message": {
+    "token": "RECEIVER_FCM_TOKEN",
+    "android": {
+      "priority": "high"
+    },
+    "data": {
+      "type": "incoming_call",
+      "callId": "c84b1234-abcd-5678",
+      "callerId": "user_123",
+      "callerName": "Alice Smith",
+      "receiverId": "user_456",
+      "roomName": "call-c84b1234-abcd-5678",
+      "timestamp": "2026-11-27T10:30:00.000Z"
+    }
   }
 }
 ```
-*(Supports both camelCase and snake_case field names, and ISO-8601 or millisecond epoch timestamps).*
+
+### 2. Call Cancellation Push
+
+When the caller hangs up before the receiver answers, send:
+
+```json
+{
+  "message": {
+    "token": "RECEIVER_FCM_TOKEN",
+    "android": {
+      "priority": "high"
+    },
+    "data": {
+      "type": "cancel_call",
+      "callId": "c84b1234-abcd-5678"
+    }
+  }
+}
+```
+The SDK will automatically dismiss the ringing notification.

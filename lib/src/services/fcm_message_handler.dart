@@ -4,6 +4,7 @@ import 'dart:developer';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
 import '../models/incoming_call_event.dart';
+import 'call_notification_service.dart';
 import 'incoming_call_parser.dart';
 
 /// Dedicated service responsible for FCM message listening and incoming-call event distribution.
@@ -13,6 +14,7 @@ import 'incoming_call_parser.dart';
 /// - Background notification taps (`FirebaseMessaging.onMessageOpenedApp`)
 /// - Terminated app launch notification taps (`FirebaseMessaging.getInitialMessage`)
 /// - Deduplication of initial launch messages and duplicate listener prevention.
+/// - Call cancellation events (`type: 'cancel_call'`).
 class FCMMessageHandlerService {
   final Stream<RemoteMessage>? _customOnMessageStream;
   final Stream<RemoteMessage>? _customOnMessageOpenedAppStream;
@@ -24,8 +26,12 @@ class FCMMessageHandlerService {
   final StreamController<IncomingCallEvent> _incomingCallController =
       StreamController<IncomingCallEvent>.broadcast();
 
+  final StreamController<String> _cancelCallController =
+      StreamController<String>.broadcast();
+
   final List<IncomingCallEvent> _pendingEvents = [];
   void Function(IncomingCallEvent event)? _onIncomingCallCallback;
+  void Function(String callId)? _onCallCancelledCallback;
 
   bool _isInitialized = false;
   bool _initialMessageHandled = false;
@@ -48,6 +54,9 @@ class FCMMessageHandlerService {
   /// Broadcast stream of incoming-call events.
   Stream<IncomingCallEvent> get incomingCallStream => _incomingCallController.stream;
 
+  /// Broadcast stream of call cancellation IDs.
+  Stream<String> get cancelCallStream => _cancelCallController.stream;
+
   /// Sets or updates the active incoming-call callback.
   ///
   /// Flushes any pending events that arrived before the callback was registered.
@@ -56,6 +65,11 @@ class FCMMessageHandlerService {
     if (callback != null) {
       flushPendingEvents(callback);
     }
+  }
+
+  /// Sets or updates the active call cancellation callback.
+  void setCancelCallback(void Function(String callId)? callback) {
+    _onCallCancelledCallback = callback;
   }
 
   /// Flushes any queued incoming-call events that arrived before callback registration.
@@ -73,9 +87,13 @@ class FCMMessageHandlerService {
   /// Prevents registering duplicate listeners if called multiple times.
   Future<void> initialize({
     void Function(IncomingCallEvent event)? onIncomingCall,
+    void Function(String callId)? onCallCancelled,
   }) async {
     if (onIncomingCall != null) {
       _onIncomingCallCallback = onIncomingCall;
+    }
+    if (onCallCancelled != null) {
+      _onCallCancelledCallback = onCallCancelled;
     }
 
     if (_isInitialized) {
@@ -140,11 +158,23 @@ class FCMMessageHandlerService {
 
   /// Processes an incoming [RemoteMessage].
   ///
-  /// Validates whether it is an incoming-call notification. Unrelated messages
-  /// are ignored. Valid incoming calls are dispatched to callbacks and streams.
-  /// If parsing fails on an incoming-call notification, the error is not swallowed.
+  /// Validates whether it is an incoming-call or call cancellation notification.
+  /// Unrelated messages are ignored.
   void _handleRemoteMessage(RemoteMessage message) {
     final data = message.data;
+
+    // 1. Handle call cancellation
+    if (IncomingCallParser.isCancelCall(data)) {
+      final callId = IncomingCallParser.parseCancelCallId(data);
+      if (callId != null) {
+        log('View360Call: Remote call cancellation received for $callId');
+        CallNotificationService.endCall(callId);
+        _deliverCancelEvent(callId);
+      }
+      return;
+    }
+
+    // 2. Validate incoming call
     if (!IncomingCallParser.isIncomingCall(data)) {
       // Ignore unrelated notifications
       return;
@@ -152,6 +182,8 @@ class FCMMessageHandlerService {
 
     try {
       final event = IncomingCallParser.parse(data);
+      // Trigger notification if not already displayed
+      CallNotificationService.showIncomingCall(event);
       _deliverEvent(event);
     } catch (error, stackTrace) {
       log(
@@ -177,6 +209,16 @@ class FCMMessageHandlerService {
     }
   }
 
+  void _deliverCancelEvent(String callId) {
+    if (!_cancelCallController.isClosed) {
+      _cancelCallController.add(callId);
+    }
+
+    if (_onCallCancelledCallback != null) {
+      _onCallCancelledCallback!(callId);
+    }
+  }
+
   /// Disposes message subscriptions and streams.
   void dispose() {
     _onMessageSubscription?.cancel();
@@ -184,8 +226,10 @@ class FCMMessageHandlerService {
     _onMessageOpenedAppSubscription?.cancel();
     _onMessageOpenedAppSubscription = null;
     _incomingCallController.close();
+    _cancelCallController.close();
     _pendingEvents.clear();
     _onIncomingCallCallback = null;
+    _onCallCancelledCallback = null;
     _isInitialized = false;
   }
 }

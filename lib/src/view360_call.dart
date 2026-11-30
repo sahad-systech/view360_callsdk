@@ -5,7 +5,9 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 
 import 'controllers/view360_call_controller.dart';
 import 'core/view360_call_config.dart';
+import 'models/call_action_event.dart';
 import 'models/incoming_call_event.dart';
+import 'services/call_notification_service.dart';
 import 'services/fcm_message_handler.dart';
 import 'services/fcm_service.dart';
 import 'services/incoming_call_parser.dart';
@@ -19,6 +21,24 @@ class View360Call {
   bool _isInitialized = false;
 
   void Function(IncomingCallEvent event)? _onIncomingCall;
+
+  /// Callback when a user accepts an incoming call notification.
+  void Function(CallActionEvent action)? onCallAccepted;
+
+  /// Callback when a user declines/rejects an incoming call notification.
+  void Function(CallActionEvent action)? onCallRejected;
+
+  /// Callback when an incoming call notification times out without an answer.
+  void Function(CallActionEvent action)? onCallTimeout;
+
+  /// Callback when an incoming call notification ends.
+  void Function(CallActionEvent action)? onCallEnded;
+
+  /// Callback when a remote cancellation message is received.
+  void Function(String callId)? onCallCancelled;
+
+  /// Callback for any user interaction with the CallKit notification.
+  void Function(CallActionEvent action)? onCallAction;
 
   /// Optional static callback invoked in the background isolate when an incoming-call arrives.
   ///
@@ -51,14 +71,6 @@ class View360Call {
   bool get isInitialized => _isInitialized;
 
   /// Callback for incoming-call events.
-  ///
-  /// Example:
-  /// ```dart
-  /// call.onIncomingCall = (event) {
-  ///   print(event.callId);
-  ///   print(event.callerId);
-  /// };
-  /// ```
   void Function(IncomingCallEvent event)? get onIncomingCall => _onIncomingCall;
 
   set onIncomingCall(void Function(IncomingCallEvent event)? callback) {
@@ -73,14 +85,32 @@ class View360Call {
   /// Alias stream of incoming-call events following SDK naming conventions.
   Stream<IncomingCallEvent> get onIncomingCallStream => incomingCallStream;
 
+  /// Stream of call cancellation IDs.
+  Stream<String> get cancelCallStream => _fcmMessageHandler.cancelCallStream;
+
+  /// Stream of user and system call actions (accept, decline, timeout, ended).
+  Stream<CallActionEvent> get callActionStream =>
+      CallNotificationService.actionStream;
+
+  /// Requests required notification and microphone permissions.
+  ///
+  /// On Android 13+ (API 33+), requests `POST_NOTIFICATIONS`.
+  Future<bool> requestPermissions({bool includeMicrophone = true}) {
+    return CallNotificationService.requestPermissions(
+      includeMicrophone: includeMicrophone,
+    );
+  }
+
   /// Initializes the SDK instance.
   ///
+  /// - Requests required notification and microphone permissions.
   /// - Retrieves the FCM device token.
   /// - Registers the FCM token with the backend server via `POST /api/users/fcm-token`
   ///   if `userId` and `baseUrl` (or `config.apiBaseUrl`) are provided.
   /// - Sets up foreground FCM message listeners (`FirebaseMessaging.onMessage`).
   /// - Sets up background notification tap listeners (`FirebaseMessaging.onMessageOpenedApp`).
   /// - Checks for terminated app launch messages (`FirebaseMessaging.getInitialMessage`).
+  /// - Subscribes to native incoming-call notification actions (Accept, Decline, Timeout).
   ///
   /// The host application MUST initialize Firebase before calling this method.
   Future<void> initialize({
@@ -89,8 +119,13 @@ class View360Call {
     String? baseUrl,
     String? deviceId,
     String? deviceType,
+    bool requestPermissionsOnInit = true,
   }) async {
     if (_isInitialized) return;
+
+    if (requestPermissionsOnInit) {
+      await requestPermissions();
+    }
 
     try {
       final effectiveUserId = userId ?? config.userId;
@@ -112,8 +147,44 @@ class View360Call {
       );
     }
 
+    _fcmMessageHandler.setCancelCallback((callId) {
+      onCallCancelled?.call(callId);
+    });
+
     await _fcmMessageHandler.initialize(
       onIncomingCall: _onIncomingCall,
+      onCallCancelled: onCallCancelled,
+    );
+
+    // Initialize native CallKit / notification action listeners
+    CallNotificationService.initializeActionListeners(
+      onAction: (CallActionEvent action) async {
+        log('View360Call CallAction received: ${action.actionType} for call ${action.callId}');
+        onCallAction?.call(action);
+
+        switch (action.actionType) {
+          case CallActionType.accept:
+            onCallAccepted?.call(action);
+            if (config.autoConnectOnAccept && action.roomName != null) {
+              await connect(
+                roomName: action.roomName!,
+                participantName: config.userId ?? 'Guest',
+              );
+            }
+            break;
+          case CallActionType.decline:
+            onCallRejected?.call(action);
+            break;
+          case CallActionType.timeout:
+            onCallTimeout?.call(action);
+            break;
+          case CallActionType.ended:
+            onCallEnded?.call(action);
+            break;
+          case CallActionType.custom:
+            break;
+        }
+      },
     );
 
     _isInitialized = true;
@@ -131,26 +202,28 @@ class View360Call {
     return url.replaceAll(RegExp(r'/+$'), '');
   }
 
-  /// Public top-level static background message handler for FlutterFire.
+  /// Convenience helper to register the background message handler in the host app's `main()`:
   ///
-  /// Register this in the host app's `main()` function before `runApp`:
   /// ```dart
   /// void main() async {
   ///   WidgetsFlutterBinding.ensureInitialized();
   ///   await Firebase.initializeApp();
-  ///   FirebaseMessaging.onBackgroundMessage(View360Call.backgroundMessageHandler);
+  ///   await View360Call.initializeBackgroundHandler();
   ///   runApp(const MyApp());
   /// }
   /// ```
+  static Future<void> initializeBackgroundHandler() async {
+    FirebaseMessaging.onBackgroundMessage(View360Call.backgroundMessageHandler);
+  }
+
+  /// Public top-level static background message handler for FlutterFire.
   ///
   /// Requirements & Behavior:
   /// - Annotated with `@pragma('vm:entry-point')` for Flutter background execution.
   /// - Initializes Firebase in the background isolate if not already initialized.
-  /// - Does NOT access the main SDK instance or any in-memory state.
-  /// - Parses and validates incoming-call payloads. Unrelated messages are ignored.
-  /// - Keeps background work short and reliable.
-  /// - Does NOT perform navigation or display UI directly.
-  /// - Does NOT silently swallow parsing errors.
+  /// - Handles remote call cancellation (`type == 'cancel_call'`).
+  /// - Displays full-screen incoming-call notifications on Android / CallKit on iOS.
+  /// - Keeps background work short, efficient, and reliable.
   @pragma('vm:entry-point')
   static Future<void> backgroundMessageHandler(RemoteMessage message) async {
     // 1. Initialize Firebase in the background isolate if necessary.
@@ -162,16 +235,29 @@ class View360Call {
       log('View360Call backgroundMessageHandler: Firebase initialization: $e');
     }
 
-    // 2. Filter unrelated notifications
+    // 2. Handle call cancellation
+    if (IncomingCallParser.isCancelCall(message.data)) {
+      final callId = IncomingCallParser.parseCancelCallId(message.data);
+      if (callId != null) {
+        log('View360Call backgroundMessageHandler: call cancelled for $callId');
+        await CallNotificationService.endCall(callId);
+      }
+      return;
+    }
+
+    // 3. Filter unrelated notifications
     if (!IncomingCallParser.isIncomingCall(message.data)) {
       log('View360Call backgroundMessageHandler: ignoring non-incoming-call message');
       return;
     }
 
-    // 3. Parse and validate incoming-call payload
+    // 4. Parse and validate incoming-call payload
     try {
       final event = IncomingCallParser.parse(message.data);
       log('View360Call background incoming call received: ${event.callId} for room ${event.roomName}');
+
+      // 5. Display native incoming-call notification and full-screen UI
+      await CallNotificationService.showIncomingCall(event);
 
       if (onBackgroundIncomingCall != null) {
         await onBackgroundIncomingCall!(event);
@@ -182,9 +268,27 @@ class View360Call {
         error: e,
         stackTrace: stackTrace,
       );
-      // Do not silently swallow message parsing errors
       rethrow;
     }
+  }
+
+  /// Accepts an incoming call: dismisses the call notification and connects to LiveKit.
+  Future<void> acceptCall(IncomingCallEvent event) async {
+    await CallNotificationService.endCall(event.callId);
+    await connect(
+      roomName: event.roomName,
+      participantName: config.userId ?? 'Guest',
+    );
+  }
+
+  /// Rejects/declines an incoming call and dismisses the notification.
+  Future<void> rejectCall(IncomingCallEvent event) async {
+    await CallNotificationService.endCall(event.callId);
+  }
+
+  /// Cancels an active call notification by [callId].
+  Future<void> cancelCall(String callId) async {
+    await CallNotificationService.endCall(callId);
   }
 
   /// Connects to a LiveKit call room.
@@ -212,5 +316,6 @@ class View360Call {
     _fcmService.dispose();
     _fcmMessageHandler.dispose();
     controller.dispose();
+    CallNotificationService.dispose();
   }
 }

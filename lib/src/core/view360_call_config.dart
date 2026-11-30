@@ -28,6 +28,10 @@ class View360CallConfig {
   /// If not specified, the SDK automatically detects the current platform.
   final String? deviceType;
 
+  /// Whether the SDK automatically initiates LiveKit connection when the user accepts
+  /// the incoming-call notification. Defaults to false.
+  final bool autoConnectOnAccept;
+
   const View360CallConfig({
     required this.serverUrl,
     required this.tokenProvider,
@@ -35,5 +39,6 @@ class View360CallConfig {
     this.userId,
     this.deviceId,
     this.deviceType,
+    this.autoConnectOnAccept = false,
   });
 }
