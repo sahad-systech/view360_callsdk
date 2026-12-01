@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../core/view360_call_config.dart';
+import '../core/view360_call_exception.dart';
 import '../core/view360_call_state.dart';
 import '../services/livekit_service.dart';
 
@@ -32,12 +33,42 @@ class View360CallController extends ChangeNotifier {
     );
 
     try {
-      final token = await config.tokenProvider(
-        roomName: roomName,
-        participantName: participantName,
-      );
+      String token;
+      String effectiveServerUrl = config.serverUrl;
 
-      await _liveKitService.connect(serverUrl: config.serverUrl, token: token);
+      if (config.tokenProvider != null) {
+        token = await config.tokenProvider!(
+          roomName: roomName,
+          participantName: participantName,
+        );
+        if (effectiveServerUrl.isEmpty) {
+          effectiveServerUrl = _liveKitService.cachedServerUrl ?? '';
+        }
+      } else {
+        final effectiveBaseUrl =
+            config.apiBaseUrl ??
+            LiveKitService.deriveHttpBaseUrl(config.serverUrl);
+        final tokenResponse = await _liveKitService.genLiveKitToken(
+          roomName: roomName,
+          participantName: participantName,
+          baseUrl: effectiveBaseUrl,
+        );
+        token = tokenResponse.token;
+        if (tokenResponse.serverUrl.isNotEmpty) {
+          effectiveServerUrl = tokenResponse.serverUrl;
+        }
+      }
+
+      if (effectiveServerUrl.isEmpty) {
+        throw const View360CallException(
+          'Cannot connect to LiveKit: serverUrl is empty. Provide config.serverUrl or ensure /token returns serverUrl.',
+        );
+      }
+
+      await _liveKitService.connect(
+        serverUrl: effectiveServerUrl,
+        token: token,
+      );
 
       _updateState(
         View360CallState(

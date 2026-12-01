@@ -136,19 +136,24 @@ class _CallScreenState extends State<CallScreen> {
 
     call = View360Call(
       config: View360CallConfig(
-        serverUrl: 'wss://livekit.example.com',
-        apiBaseUrl: 'https://backend.example.com',
-        userName: 'userb',               // Automatically registers user on init
-        userEmail: 'userb@example.com',   // and stores returned userId
+        apiBaseUrl: 'https://51.170.91.54',
+        userName: 'usera',               // Automatically registers user on init
+        userEmail: 'usera@example.com',  // and stores returned userId
+        roomName: 'demo',                // Automatically calls POST /token on init
+        participantName: 'usera',
         deviceId: 'device_abc',
         autoConnectOnAccept: true, // Automatically joins room when user accepts
-        tokenProvider: ({
-          required String roomName,
-          required String participantName,
-        }) async {
-          // Fetch LiveKit room token from your backend
-          return 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...';
-        },
+        // Optional: omit tokenProvider to use POST /token automatically, or override it:
+        // tokenProvider: ({
+        //   required String roomName,
+        //   required String participantName,
+        // }) async {
+        //   final res = await call.genLiveKitToken(
+        //     roomName: roomName,
+        //     participantName: participantName,
+        //   );
+        //   return res.token;
+        // },
       ),
     );
 
@@ -169,7 +174,7 @@ class _CallScreenState extends State<CallScreen> {
       debugPrint('Call cancelled by caller: $callId');
     };
 
-    // 4. Initialize SDK (registers user if userName/email provided, stores userId, registers FCM token)
+    // 4. Initialize SDK (registers user, registers FCM token, generates LiveKit token)
     call.initialize();
   }
 
@@ -272,6 +277,58 @@ final response = await UserService.register(
     "deviceId": "optional-device-id"
   }
   ```
+
+### 3. LiveKit Token Generation API
+
+Generate a LiveKit room access token and retrieve the `serverUrl`:
+
+- **Method**: `POST`
+- **URL**: `/token`
+- **Headers**:
+  ```http
+  Content-Type: application/json
+  ```
+- **Request Body**:
+  ```json
+  {
+    "roomName": "demo",
+    "participantName": "usera"
+  }
+  ```
+- **Success Response (200 OK)**:
+  ```json
+  {
+    "serverUrl": "wss://51.170.91.54:7883",
+    "participantName": "usera",
+    "roomName": "demo",
+    "token": "eyJ6A09F4lJiL29qpXo"
+  }
+  ```
+
+#### Usage in Flutter:
+
+When `roomName` and `participantName` (or `userName`/`userId`) are configured in `View360CallConfig` or passed to `call.initialize(...)`, the SDK calls `POST /token` automatically during initialization and caches `call.liveKitToken` and `call.liveKitServerUrl`. If `tokenProvider` is omitted, `call.connect(...)` also calls `POST /token` automatically.
+
+```dart
+// Or generate a LiveKit token manually via View360Call:
+final tokenResponse = await call.genLiveKitToken(
+  roomName: 'demo',
+  participantName: 'usera',
+);
+
+print('Server URL: ${tokenResponse.serverUrl}');
+print('Token: ${tokenResponse.token}');
+```
+
+Or using `LiveKitService` directly:
+
+```dart
+final tokenResponse = await LiveKitService.generateToken(
+  baseUrl: 'https://51.170.91.54',
+  roomName: 'demo',
+  participantName: 'usera',
+);
+```
 
 ---
 

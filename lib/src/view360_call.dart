@@ -6,11 +6,13 @@ import 'controllers/view360_call_controller.dart';
 import 'core/view360_call_config.dart';
 import 'models/call_action_event.dart';
 import 'models/incoming_call_event.dart';
+import 'models/livekit_token_response.dart';
 import 'models/user_registration_response.dart';
 import 'services/call_notification_service.dart';
 import 'services/fcm_message_handler.dart';
 import 'services/fcm_service.dart';
 import 'services/incoming_call_parser.dart';
+import 'services/livekit_service.dart';
 import 'services/user_service.dart';
 import 'services/user_storage.dart';
 
@@ -20,6 +22,7 @@ class View360Call {
   final FCMService _fcmService;
   final FCMMessageHandlerService _fcmMessageHandler;
   final UserService _userService;
+  final LiveKitService _liveKitService;
   final View360CallConfig config;
   bool _isInitialized = false;
 
@@ -56,24 +59,39 @@ class View360Call {
     FCMMessageHandlerService? fcmMessageHandler,
     UserService? userService,
     UserStorage? userStorage,
+    LiveKitService? liveKitService,
   }) : _fcmMessageHandler = fcmMessageHandler ?? FCMMessageHandlerService(),
        _userService =
            userService ??
            UserService(
              storage: userStorage,
-             baseUrl: config.apiBaseUrl ?? _deriveHttpBaseUrl(config.serverUrl),
+             baseUrl:
+                 config.apiBaseUrl ??
+                 LiveKitService.deriveHttpBaseUrl(config.serverUrl),
              initialUserId: config.userId,
            ),
        _fcmService =
            fcmService ??
            FCMService(
              userStorage: userStorage ?? userService?.storage,
-             baseUrl: config.apiBaseUrl ?? _deriveHttpBaseUrl(config.serverUrl),
+             baseUrl:
+                 config.apiBaseUrl ??
+                 LiveKitService.deriveHttpBaseUrl(config.serverUrl),
              userId: config.userId,
              deviceId: config.deviceId,
              deviceType: config.deviceType,
+           ),
+       _liveKitService =
+           liveKitService ??
+           LiveKitService(
+             baseUrl:
+                 config.apiBaseUrl ??
+                 LiveKitService.deriveHttpBaseUrl(config.serverUrl),
            ) {
-    controller = View360CallController(config: config);
+    controller = View360CallController(
+      config: config,
+      liveKitService: _liveKitService,
+    );
   }
 
   /// The underlying user service used for user registration and user ID storage.
@@ -85,6 +103,21 @@ class View360Call {
 
   /// The underlying FCM service used for token retrieval and backend registration.
   FCMService get fcmService => _fcmService;
+
+  /// The underlying LiveKit service used for token generation and room calling.
+  LiveKitService get liveKitService => _liveKitService;
+
+  /// The most recent LiveKit token response generated via [genLiveKitToken] or [initialize].
+  LiveKitTokenResponse? get liveKitTokenResponse =>
+      _liveKitService.lastTokenResponse;
+
+  /// The cached LiveKit JWT token, if generated.
+  String? get liveKitToken => _liveKitService.cachedToken;
+
+  /// The active LiveKit WebSocket server URL from [liveKitTokenResponse] or [config].
+  String? get liveKitServerUrl =>
+      _liveKitService.cachedServerUrl ??
+      (config.serverUrl.isNotEmpty ? config.serverUrl : null);
 
   /// The cached FCM device token, available after [initialize] is called.
   String? get fcmToken => _fcmService.fcmToken;
@@ -132,6 +165,8 @@ class View360Call {
   /// - Retrieves the FCM device token.
   /// - Registers the FCM token with the backend server via `POST /api/users/fcm-token`
   ///   using the stored or configured user ID.
+  /// - Automatically generates a LiveKit token via `POST /token` if [roomName]
+  ///   (or `config.roomName`) and participant details are provided.
   /// - Sets up foreground FCM message listeners (`FirebaseMessaging.onMessage`).
   /// - Sets up background notification tap listeners (`FirebaseMessaging.onMessageOpenedApp`).
   /// - Checks for terminated app launch messages (`FirebaseMessaging.getInitialMessage`).
@@ -148,7 +183,10 @@ class View360Call {
     String? baseUrl,
     String? deviceId,
     String? deviceType,
+    String? roomName,
+    String? participantName,
     bool registerUserOnInit = true,
+    bool generateTokenOnInit = true,
     bool requestPermissionsOnInit = true,
   }) async {
     if (_isInitialized) return;
@@ -157,12 +195,15 @@ class View360Call {
       await requestPermissions();
     }
 
-    try {
-      final effectiveBaseUrl =
-          baseUrl ?? config.apiBaseUrl ?? _deriveHttpBaseUrl(config.serverUrl);
-      final effectiveName = userName ?? name ?? config.userName;
-      final effectiveEmail = userEmail ?? email ?? config.userEmail;
+    final effectiveBaseUrl =
+        baseUrl ??
+        config.apiBaseUrl ??
+        LiveKitService.deriveHttpBaseUrl(config.serverUrl);
+    final effectiveName = userName ?? name ?? config.userName;
+    final effectiveEmail = userEmail ?? email ?? config.userEmail;
+    String? effectiveUserId = userId ?? _userService.userId ?? config.userId;
 
+    try {
       // 1. If name & email are provided, call user registration API and store ID
       if (registerUserOnInit &&
           effectiveName != null &&
@@ -190,7 +231,7 @@ class View360Call {
       }
 
       // 2. Resolve effective user ID (from parameter, registered user, config, or stored ID)
-      final effectiveUserId =
+      effectiveUserId =
           userId ??
           _userService.userId ??
           config.userId ??
@@ -213,6 +254,42 @@ class View360Call {
       debugPrint(
         'View360Call FCM token retrieval failed: $e\n$stackTrace',
       );
+    }
+
+    // 4. Generate LiveKit token via POST /token if room & participant are provided
+    if (effectiveBaseUrl != null && effectiveBaseUrl.isNotEmpty) {
+      _liveKitService.setConfig(baseUrl: effectiveBaseUrl);
+    }
+
+    final effectiveRoomName = roomName ?? config.roomName;
+    final effectiveParticipantName =
+        participantName ??
+        config.participantName ??
+        effectiveName ??
+        effectiveUserId;
+
+    if (generateTokenOnInit &&
+        config.generateTokenOnInit &&
+        effectiveRoomName != null &&
+        effectiveRoomName.isNotEmpty &&
+        effectiveParticipantName != null &&
+        effectiveParticipantName.isNotEmpty &&
+        effectiveBaseUrl != null &&
+        effectiveBaseUrl.isNotEmpty) {
+      try {
+        final tokenResponse = await _liveKitService.genLiveKitToken(
+          roomName: effectiveRoomName,
+          participantName: effectiveParticipantName,
+          baseUrl: effectiveBaseUrl,
+        );
+        debugPrint(
+          'View360Call init: LiveKit token generated for room "${tokenResponse.roomName}" and participant "${tokenResponse.participantName}".',
+        );
+      } catch (e, stackTrace) {
+        debugPrint(
+          'View360Call init: LiveKit token generation failed: $e\n$stackTrace',
+        );
+      }
     }
 
     _fcmMessageHandler.setCancelCallback((callId) {
@@ -238,7 +315,11 @@ class View360Call {
             if (config.autoConnectOnAccept && action.roomName != null) {
               await connect(
                 roomName: action.roomName!,
-                participantName: config.userId ?? 'Guest',
+                participantName:
+                    config.participantName ??
+                    config.userName ??
+                    this.userId ??
+                    'Guest',
               );
             }
             break;
@@ -258,18 +339,6 @@ class View360Call {
     );
 
     _isInitialized = true;
-  }
-
-  /// Helper to derive an HTTP base URL from a LiveKit WebSocket server URL.
-  static String? _deriveHttpBaseUrl(String serverUrl) {
-    var url = serverUrl.trim();
-    if (url.isEmpty) return null;
-    if (url.startsWith('wss://')) {
-      url = 'https://${url.substring(6)}';
-    } else if (url.startsWith('ws://')) {
-      url = 'http://${url.substring(5)}';
-    }
-    return url.replaceAll(RegExp(r'/+$'), '');
   }
 
   /// Convenience helper to register the background message handler in the host app's `main()`:
@@ -353,13 +422,32 @@ class View360Call {
     await CallNotificationService.endCall(event.callId);
     await connect(
       roomName: event.roomName,
-      participantName: config.userId ?? 'Guest',
+      participantName:
+          config.participantName ?? config.userName ?? userId ?? 'Guest',
     );
   }
 
   /// Rejects/declines an incoming call and dismisses the notification.
   Future<void> rejectCall(IncomingCallEvent event) async {
     await CallNotificationService.endCall(event.callId);
+  }
+
+  /// Generates a LiveKit room token via `POST /token`.
+  Future<LiveKitTokenResponse> genLiveKitToken({
+    required String roomName,
+    required String participantName,
+    String? baseUrl,
+  }) {
+    final effectiveBaseUrl =
+        baseUrl ??
+        config.apiBaseUrl ??
+        LiveKitService.deriveHttpBaseUrl(config.serverUrl);
+
+    return _liveKitService.genLiveKitToken(
+      roomName: roomName,
+      participantName: participantName,
+      baseUrl: effectiveBaseUrl,
+    );
   }
 
   /// Registers a user via `POST /api/users/register`, stores the returned user ID,
@@ -376,7 +464,9 @@ class View360Call {
     bool throwOnError = false,
   }) async {
     final effectiveBaseUrl =
-        baseUrl ?? config.apiBaseUrl ?? _deriveHttpBaseUrl(config.serverUrl);
+        baseUrl ??
+        config.apiBaseUrl ??
+        LiveKitService.deriveHttpBaseUrl(config.serverUrl);
 
     final response = await _userService.registerUser(
       name: name,
@@ -433,6 +523,7 @@ class View360Call {
     _userService.dispose();
     _fcmService.dispose();
     _fcmMessageHandler.dispose();
+    _liveKitService.dispose();
     controller.dispose();
     CallNotificationService.dispose();
   }

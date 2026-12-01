@@ -7,12 +7,17 @@ typedef View360TokenProvider =
 /// Configuration for the View360Call SDK.
 class View360CallConfig {
   /// The LiveKit server URL (e.g. `wss://livekit.example.com`).
+  ///
+  /// Optional if [apiBaseUrl] is provided and `POST /token` returns `serverUrl`.
   final String serverUrl;
 
-  /// Provider function to retrieve LiveKit authentication tokens.
-  final View360TokenProvider tokenProvider;
+  /// Optional provider function to retrieve LiveKit authentication tokens.
+  ///
+  /// If omitted, the SDK automatically calls `POST /token` using [apiBaseUrl]
+  /// (via `LiveKitService.genLiveKitToken`).
+  final View360TokenProvider? tokenProvider;
 
-  /// Optional backend API base URL (e.g. `https://api.example.com`).
+  /// Optional backend API base URL (e.g. `https://51.170.91.54`).
   ///
   /// If omitted, the SDK derives the HTTP base URL from [serverUrl]
   /// (`wss://` -> `https://`, `ws://` -> `http://`).
@@ -28,6 +33,16 @@ class View360CallConfig {
   /// Optional user email for registering the user with the backend API via `POST /api/users/register`.
   final String? userEmail;
 
+  /// Optional default LiveKit room name used to generate a token during SDK initialization.
+  final String? roomName;
+
+  /// Optional participant name used to generate a LiveKit token (defaults to [userName] or [userId]).
+  final String? participantName;
+
+  /// Whether to automatically call `POST /token` during `View360Call.initialize()`
+  /// when [roomName] and participant details are available. Defaults to `true`.
+  final bool generateTokenOnInit;
+
   /// Optional device identifier sent when registering the FCM token.
   final String? deviceId;
 
@@ -40,17 +55,20 @@ class View360CallConfig {
   final bool autoConnectOnAccept;
 
   const View360CallConfig({
-    required this.serverUrl,
-    required this.tokenProvider,
+    this.serverUrl = '',
+    this.tokenProvider,
     this.apiBaseUrl,
     this.userId,
     String? userName,
     String? name,
     String? userEmail,
     String? email,
+    this.roomName,
+    this.participantName,
+    this.generateTokenOnInit = true,
     this.deviceId,
     this.deviceType,
     this.autoConnectOnAccept = false,
-  })  : userName = userName ?? name,
-        userEmail = userEmail ?? email;
+  }) : userName = userName ?? name,
+       userEmail = userEmail ?? email;
 }
