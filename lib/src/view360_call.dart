@@ -1,22 +1,25 @@
-import 'dart:developer';
-
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/widgets.dart';
 
 import 'controllers/view360_call_controller.dart';
 import 'core/view360_call_config.dart';
 import 'models/call_action_event.dart';
 import 'models/incoming_call_event.dart';
+import 'models/user_registration_response.dart';
 import 'services/call_notification_service.dart';
 import 'services/fcm_message_handler.dart';
 import 'services/fcm_service.dart';
 import 'services/incoming_call_parser.dart';
+import 'services/user_service.dart';
+import 'services/user_storage.dart';
 
 @pragma('vm:entry-point')
 class View360Call {
   late final View360CallController controller;
   final FCMService _fcmService;
   final FCMMessageHandlerService _fcmMessageHandler;
+  final UserService _userService;
   final View360CallConfig config;
   bool _isInitialized = false;
 
@@ -44,22 +47,41 @@ class View360Call {
   ///
   /// Since background isolates do not share memory with the main isolate, this callback
   /// can be registered by the host application in `main()` before `runApp`.
-  static Future<void> Function(IncomingCallEvent event)? onBackgroundIncomingCall;
+  static Future<void> Function(IncomingCallEvent event)?
+  onBackgroundIncomingCall;
 
   View360Call({
     required this.config,
     FCMService? fcmService,
     FCMMessageHandlerService? fcmMessageHandler,
-  })  : _fcmService = fcmService ??
-            FCMService(
-              baseUrl: config.apiBaseUrl ?? _deriveHttpBaseUrl(config.serverUrl),
-              userId: config.userId,
-              deviceId: config.deviceId,
-              deviceType: config.deviceType,
-            ),
-        _fcmMessageHandler = fcmMessageHandler ?? FCMMessageHandlerService() {
+    UserService? userService,
+    UserStorage? userStorage,
+  }) : _fcmMessageHandler = fcmMessageHandler ?? FCMMessageHandlerService(),
+       _userService =
+           userService ??
+           UserService(
+             storage: userStorage,
+             baseUrl: config.apiBaseUrl ?? _deriveHttpBaseUrl(config.serverUrl),
+             initialUserId: config.userId,
+           ),
+       _fcmService =
+           fcmService ??
+           FCMService(
+             userStorage: userStorage ?? userService?.storage,
+             baseUrl: config.apiBaseUrl ?? _deriveHttpBaseUrl(config.serverUrl),
+             userId: config.userId,
+             deviceId: config.deviceId,
+             deviceType: config.deviceType,
+           ) {
     controller = View360CallController(config: config);
   }
+
+  /// The underlying user service used for user registration and user ID storage.
+  UserService get userService => _userService;
+
+  /// The active or stored user identifier.
+  String? get userId =>
+      _userService.userId ?? _fcmService.userId ?? config.userId;
 
   /// The underlying FCM service used for token retrieval and backend registration.
   FCMService get fcmService => _fcmService;
@@ -104,9 +126,12 @@ class View360Call {
   /// Initializes the SDK instance.
   ///
   /// - Requests required notification and microphone permissions.
+  /// - Automatically registers the user via `POST /api/users/register` and stores
+  ///   the returned user ID if user registration details are provided via parameters
+  ///   or [config].
   /// - Retrieves the FCM device token.
   /// - Registers the FCM token with the backend server via `POST /api/users/fcm-token`
-  ///   if `userId` and `baseUrl` (or `config.apiBaseUrl`) are provided.
+  ///   using the stored or configured user ID.
   /// - Sets up foreground FCM message listeners (`FirebaseMessaging.onMessage`).
   /// - Sets up background notification tap listeners (`FirebaseMessaging.onMessageOpenedApp`).
   /// - Checks for terminated app launch messages (`FirebaseMessaging.getInitialMessage`).
@@ -116,9 +141,14 @@ class View360Call {
   Future<void> initialize({
     String? vapidKey,
     String? userId,
+    String? userName,
+    String? name,
+    String? userEmail,
+    String? email,
     String? baseUrl,
     String? deviceId,
     String? deviceType,
+    bool registerUserOnInit = true,
     bool requestPermissionsOnInit = true,
   }) async {
     if (_isInitialized) return;
@@ -128,10 +158,50 @@ class View360Call {
     }
 
     try {
-      final effectiveUserId = userId ?? config.userId;
       final effectiveBaseUrl =
           baseUrl ?? config.apiBaseUrl ?? _deriveHttpBaseUrl(config.serverUrl);
+      final effectiveName = userName ?? name ?? config.userName;
+      final effectiveEmail = userEmail ?? email ?? config.userEmail;
 
+      // 1. If name & email are provided, call user registration API and store ID
+      if (registerUserOnInit &&
+          effectiveName != null &&
+          effectiveName.isNotEmpty &&
+          effectiveEmail != null &&
+          effectiveEmail.isNotEmpty &&
+          effectiveBaseUrl != null) {
+        try {
+          final regResponse = await _userService.registerUser(
+            name: effectiveName,
+            email: effectiveEmail,
+            baseUrl: effectiveBaseUrl,
+            storeUserId: true,
+          );
+          if (regResponse.success && regResponse.data?.id != null) {
+            debugPrint(
+              'View360Call init: User registered successfully. Stored ID: ${regResponse.data!.id}',
+            );
+          }
+        } catch (e, stackTrace) {
+          debugPrint(
+            'View360Call init: User registration failed: $e\n$stackTrace',
+          );
+        }
+      }
+
+      // 2. Resolve effective user ID (from parameter, registered user, config, or stored ID)
+      final effectiveUserId =
+          userId ??
+          _userService.userId ??
+          config.userId ??
+          await _userService.loadStoredUserId();
+
+      if (effectiveUserId != null) {
+        _userService.setConfig(userId: effectiveUserId);
+        _fcmService.setConfig(userId: effectiveUserId);
+      }
+
+      // 3. Initialize FCM and register token with backend server
       await _fcmService.initialize(
         vapidKey: vapidKey,
         userId: effectiveUserId,
@@ -140,10 +210,8 @@ class View360Call {
         deviceType: deviceType ?? config.deviceType,
       );
     } catch (e, stackTrace) {
-      log(
-        'View360Call FCM token retrieval failed: $e',
-        error: e,
-        stackTrace: stackTrace,
+      debugPrint(
+        'View360Call FCM token retrieval failed: $e\n$stackTrace',
       );
     }
 
@@ -159,7 +227,9 @@ class View360Call {
     // Initialize native CallKit / notification action listeners
     CallNotificationService.initializeActionListeners(
       onAction: (CallActionEvent action) async {
-        log('View360Call CallAction received: ${action.actionType} for call ${action.callId}');
+        debugPrint(
+          'View360Call CallAction received: ${action.actionType} for call ${action.callId}',
+        );
         onCallAction?.call(action);
 
         switch (action.actionType) {
@@ -232,14 +302,18 @@ class View360Call {
         await Firebase.initializeApp();
       }
     } catch (e) {
-      log('View360Call backgroundMessageHandler: Firebase initialization: $e');
+      debugPrint(
+        'View360Call backgroundMessageHandler: Firebase initialization: $e',
+      );
     }
 
     // 2. Handle call cancellation
     if (IncomingCallParser.isCancelCall(message.data)) {
       final callId = IncomingCallParser.parseCancelCallId(message.data);
       if (callId != null) {
-        log('View360Call backgroundMessageHandler: call cancelled for $callId');
+        debugPrint(
+          'View360Call backgroundMessageHandler: call cancelled for $callId',
+        );
         await CallNotificationService.endCall(callId);
       }
       return;
@@ -247,14 +321,18 @@ class View360Call {
 
     // 3. Filter unrelated notifications
     if (!IncomingCallParser.isIncomingCall(message.data)) {
-      log('View360Call backgroundMessageHandler: ignoring non-incoming-call message');
+      debugPrint(
+        'View360Call backgroundMessageHandler: ignoring non-incoming-call message',
+      );
       return;
     }
 
     // 4. Parse and validate incoming-call payload
     try {
       final event = IncomingCallParser.parse(message.data);
-      log('View360Call background incoming call received: ${event.callId} for room ${event.roomName}');
+      debugPrint(
+        'View360Call background incoming call received: ${event.callId} for room ${event.roomName}',
+      );
 
       // 5. Display native incoming-call notification and full-screen UI
       await CallNotificationService.showIncomingCall(event);
@@ -263,10 +341,8 @@ class View360Call {
         await onBackgroundIncomingCall!(event);
       }
     } catch (e, stackTrace) {
-      log(
-        'View360Call backgroundMessageHandler: Failed to parse incoming call payload: $e',
-        error: e,
-        stackTrace: stackTrace,
+      debugPrint(
+        'View360Call backgroundMessageHandler: Failed to parse incoming call payload: $e\n$stackTrace',
       );
       rethrow;
     }
@@ -284,6 +360,47 @@ class View360Call {
   /// Rejects/declines an incoming call and dismisses the notification.
   Future<void> rejectCall(IncomingCallEvent event) async {
     await CallNotificationService.endCall(event.callId);
+  }
+
+  /// Registers a user via `POST /api/users/register`, stores the returned user ID,
+  /// and updates the active SDK user session.
+  ///
+  /// If [autoRegisterFCMToken] is true and an FCM device token is available,
+  /// the token is automatically registered to `/api/users/fcm-token` for this user ID.
+  Future<UserRegistrationResponse> registerUser({
+    required String name,
+    required String email,
+    String? baseUrl,
+    bool storeUserId = true,
+    bool autoRegisterFCMToken = true,
+    bool throwOnError = false,
+  }) async {
+    final effectiveBaseUrl =
+        baseUrl ?? config.apiBaseUrl ?? _deriveHttpBaseUrl(config.serverUrl);
+
+    final response = await _userService.registerUser(
+      name: name,
+      email: email,
+      baseUrl: effectiveBaseUrl,
+      storeUserId: storeUserId,
+      throwOnError: throwOnError,
+    );
+
+    if (response.success && response.data?.id != null) {
+      final newUserId = response.data!.id;
+      _fcmService.setConfig(userId: newUserId);
+
+      if (autoRegisterFCMToken &&
+          fcmToken != null &&
+          effectiveBaseUrl != null) {
+        await _fcmService.registerTokenToServer(
+          fcmToken: fcmToken!,
+          baseUrl: effectiveBaseUrl,
+        );
+      }
+    }
+
+    return response;
   }
 
   /// Cancels an active call notification by [callId].
@@ -313,6 +430,7 @@ class View360Call {
   Future<void> disconnect() => controller.disconnect();
 
   void dispose() {
+    _userService.dispose();
     _fcmService.dispose();
     _fcmMessageHandler.dispose();
     controller.dispose();

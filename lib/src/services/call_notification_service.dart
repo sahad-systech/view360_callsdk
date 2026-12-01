@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:developer';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_callkit_incoming/entities/entities.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -57,7 +57,6 @@ class CallNotificationService {
     bool isVideo = false,
   }) async {
     if (isDuplicate(event.callId)) {
-      log('View360Call CallNotificationService: Duplicate incoming call ignored for ${event.callId}');
       return false;
     }
     markHandled(event.callId);
@@ -116,13 +115,10 @@ class CallNotificationService {
       } else {
         await FlutterCallkitIncoming.showCallkitIncoming(params);
       }
-      log('View360Call CallNotificationService: Incoming call displayed for ${event.callId}');
       return true;
     } catch (e, stackTrace) {
-      log(
-        'View360Call CallNotificationService: Failed to display incoming call UI: $e',
-        error: e,
-        stackTrace: stackTrace,
+      debugPrint(
+        'View360Call CallNotificationService: Failed to display incoming call UI: $e\n$stackTrace',
       );
       return false;
     }
@@ -132,9 +128,10 @@ class CallNotificationService {
   static Future<void> endCall(String callId) async {
     try {
       await FlutterCallkitIncoming.endCall(callId);
-      log('View360Call CallNotificationService: Ended call notification for $callId');
     } catch (e) {
-      log('View360Call CallNotificationService: Failed to end call $callId: $e');
+      debugPrint(
+        'View360Call CallNotificationService: Failed to end call $callId: $e',
+      );
     }
   }
 
@@ -142,9 +139,10 @@ class CallNotificationService {
   static Future<void> endAllCalls() async {
     try {
       await FlutterCallkitIncoming.endAllCalls();
-      log('View360Call CallNotificationService: Ended all call notifications');
     } catch (e) {
-      log('View360Call CallNotificationService: Failed to end all calls: $e');
+      debugPrint(
+        'View360Call CallNotificationService: Failed to end all calls: $e',
+      );
     }
   }
 
@@ -155,7 +153,9 @@ class CallNotificationService {
     if (_callEventSubscription != null) return;
 
     try {
-      _callEventSubscription = FlutterCallkitIncoming.onEvent.listen((CallEvent? callEvent) {
+      _callEventSubscription = FlutterCallkitIncoming.onEvent.listen((
+        CallEvent? callEvent,
+      ) {
         if (callEvent == null) return;
         final action = _mapCallEvent(callEvent);
         if (action != null) {
@@ -168,7 +168,9 @@ class CallNotificationService {
         }
       });
     } catch (e) {
-      log('View360Call CallNotificationService: onEvent listener setup error: $e');
+      debugPrint(
+        'View360Call CallNotificationService: onEvent listener setup error: $e',
+      );
     }
   }
 
@@ -177,8 +179,11 @@ class CallNotificationService {
         ? Map<String, dynamic>.from(callEvent.body as Map)
         : <String, dynamic>{};
 
-    final callId = body['id']?.toString() ??
-        (body['extra'] is Map ? (body['extra'] as Map)['callId']?.toString() : null) ??
+    final callId =
+        body['id']?.toString() ??
+        (body['extra'] is Map
+            ? (body['extra'] as Map)['callId']?.toString()
+            : null) ??
         '';
 
     if (callId.isEmpty) return null;
@@ -218,19 +223,21 @@ class CallNotificationService {
   /// Requests required notification and microphone permissions.
   ///
   /// On Android 13+ (API 33+), requests `POST_NOTIFICATIONS`.
-  static Future<bool> requestPermissions({bool includeMicrophone = true}) async {
+  static Future<bool> requestPermissions({
+    bool includeMicrophone = true,
+  }) async {
     try {
       final notifStatus = await Permission.notification.request();
-      log('View360Call CallNotificationService: Notification permission status: $notifStatus');
 
       if (includeMicrophone) {
-        final micStatus = await Permission.microphone.request();
-        log('View360Call CallNotificationService: Microphone permission status: $micStatus');
+        await Permission.microphone.request();
       }
 
       return notifStatus.isGranted;
     } catch (e) {
-      log('View360Call CallNotificationService: Error requesting permissions: $e');
+      debugPrint(
+        'View360Call CallNotificationService: Error requesting permissions: $e',
+      );
       return false;
     }
   }

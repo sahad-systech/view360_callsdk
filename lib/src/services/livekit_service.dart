@@ -1,5 +1,4 @@
-import 'dart:developer';
-
+import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart';
 
 import '../core/view360_call_exception.dart';
@@ -27,18 +26,11 @@ class LiveKitService {
     _room = room;
 
     try {
-      log('[LiveKitService] Connecting to LiveKit room at $serverUrl...');
       await room.connect(serverUrl, token);
-      log(
-        '[LiveKitService] room.connect() completed successfully. Connection state: ${room.connectionState}',
-      );
     } catch (error, stackTrace) {
-      log(
-        '[LiveKitService] Failure occurred during room.connect(): $error',
-        error: error,
-        stackTrace: stackTrace,
+      debugPrint(
+        '[LiveKitService] Failure occurred during room.connect(): $error\n$stackTrace',
       );
-      log('[LiveKitService] room.connect() stack trace:\n$stackTrace');
 
       await _safeDisconnect(room);
 
@@ -49,19 +41,10 @@ class LiveKitService {
     }
 
     try {
-      log(
-        '[LiveKitService] Initializing microphone (setMicrophoneEnabled(true))...',
-      );
       await room.localParticipant?.setMicrophoneEnabled(true);
-      log('[LiveKitService] Microphone initialized successfully.');
     } catch (error, stackTrace) {
-      log(
-        '[LiveKitService] Failure occurred during microphone initialization: $error',
-        error: error,
-        stackTrace: stackTrace,
-      );
-      log(
-        '[LiveKitService] Microphone initialization stack trace:\n$stackTrace',
+      debugPrint(
+        '[LiveKitService] Failure occurred during microphone initialization: $error\n$stackTrace',
       );
 
       await _safeDisconnect(room);
@@ -99,18 +82,12 @@ class LiveKitService {
     }
 
     try {
-      log('[LiveKitService] Setting speaker to $enabled (force: $force)...');
       await AudioManager.instance.setSpeakerOutputPreferred(
         enabled,
         force: force,
       );
-      log('[LiveKitService] Speaker set to $enabled successfully.');
     } catch (error, stackTrace) {
-      log(
-        '[LiveKitService] Failed to set speaker: $error',
-        error: error,
-        stackTrace: stackTrace,
-      );
+      debugPrint('[LiveKitService] Failed to set speaker: $error\n$stackTrace');
       throw View360CallException(
         'Failed to set speaker to $enabled: $error',
         cause: error,
@@ -140,10 +117,8 @@ class LiveKitService {
     try {
       await room.disconnect();
     } catch (disconnectError, disconnectStackTrace) {
-      log(
-        '[LiveKitService] Error while disconnecting room after failure: $disconnectError',
-        error: disconnectError,
-        stackTrace: disconnectStackTrace,
+      debugPrint(
+        '[LiveKitService] Error while disconnecting room after failure: $disconnectError\n$disconnectStackTrace',
       );
     }
   }

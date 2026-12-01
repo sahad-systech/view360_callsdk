@@ -21,6 +21,7 @@ class IncomingCallParser {
     if (data == null) return false;
     final type = data[typeKey] ?? data['notification_type'] ?? data['action'];
     return type == cancelCallType ||
+        type == 'cancel' ||
         type == 'call_cancelled' ||
         type == 'call_canceled';
   }
@@ -28,7 +29,9 @@ class IncomingCallParser {
   /// Extracts the callId from a call cancellation payload.
   static String? parseCancelCallId(Map<String, dynamic>? data) {
     if (data == null) return null;
-    final callId = (data['callId'] ?? data['call_id'] ?? data['id'])?.toString().trim();
+    final callId = (data['callId'] ?? data['call_id'] ?? data['id'])
+        ?.toString()
+        .trim();
     return (callId != null && callId.isNotEmpty) ? callId : null;
   }
 
@@ -50,30 +53,44 @@ class IncomingCallParser {
 
     final callId = (data['callId'] ?? data['call_id'])?.toString().trim();
     if (callId == null || callId.isEmpty) {
-      throw const View360CallException('Missing or empty "callId" in incoming-call payload');
+      throw const View360CallException(
+        'Missing or empty "callId" in incoming-call payload',
+      );
     }
 
     final callerId = (data['callerId'] ?? data['caller_id'])?.toString().trim();
     if (callerId == null || callerId.isEmpty) {
-      throw const View360CallException('Missing or empty "callerId" in incoming-call payload');
+      throw const View360CallException(
+        'Missing or empty "callerId" in incoming-call payload',
+      );
     }
 
-    final receiverId = (data['receiverId'] ?? data['receiver_id'])?.toString().trim();
+    final receiverId = (data['receiverId'] ?? data['receiver_id'])
+        ?.toString()
+        .trim();
     if (receiverId == null || receiverId.isEmpty) {
-      throw const View360CallException('Missing or empty "receiverId" in incoming-call payload');
+      throw const View360CallException(
+        'Missing or empty "receiverId" in incoming-call payload',
+      );
     }
 
     final roomName = (data['roomName'] ?? data['room_name'])?.toString().trim();
     if (roomName == null || roomName.isEmpty) {
-      throw const View360CallException('Missing or empty "roomName" in incoming-call payload');
+      throw const View360CallException(
+        'Missing or empty "roomName" in incoming-call payload',
+      );
     }
 
     final rawTimestamp = data['timestamp'];
     if (rawTimestamp == null) {
-      throw const View360CallException('Missing "timestamp" in incoming-call payload');
+      throw const View360CallException(
+        'Missing "timestamp" in incoming-call payload',
+      );
     }
 
-    final callerName = (data['callerName'] ?? data['caller_name'])?.toString().trim();
+    final callerName = (data['callerName'] ?? data['caller_name'])
+        ?.toString()
+        .trim();
     final timestamp = _parseTimestamp(rawTimestamp);
 
     return IncomingCallEvent(
@@ -82,24 +99,37 @@ class IncomingCallParser {
       receiverId: receiverId,
       roomName: roomName,
       timestamp: timestamp,
-      callerName: (callerName != null && callerName.isNotEmpty) ? callerName : null,
+      callerName: (callerName != null && callerName.isNotEmpty)
+          ? callerName
+          : null,
       rawPayload: Map<String, dynamic>.unmodifiable(data),
     );
   }
 
   static const Map<String, int> _monthMap = {
-    'jan': 1, 'january': 1,
-    'feb': 2, 'february': 2,
-    'mar': 3, 'march': 3,
-    'apr': 4, 'april': 4,
+    'jan': 1,
+    'january': 1,
+    'feb': 2,
+    'february': 2,
+    'mar': 3,
+    'march': 3,
+    'apr': 4,
+    'april': 4,
     'may': 5,
-    'jun': 6, 'june': 6,
-    'jul': 7, 'july': 7,
-    'aug': 8, 'august': 8,
-    'sep': 9, 'september': 9,
-    'oct': 10, 'october': 10,
-    'nov': 11, 'november': 11,
-    'dec': 12, 'december': 12,
+    'jun': 6,
+    'june': 6,
+    'jul': 7,
+    'july': 7,
+    'aug': 8,
+    'august': 8,
+    'sep': 9,
+    'september': 9,
+    'oct': 10,
+    'october': 10,
+    'nov': 11,
+    'november': 11,
+    'dec': 12,
+    'december': 12,
   };
 
   static DateTime _parseTimestamp(dynamic raw) {
@@ -116,7 +146,9 @@ class IncomingCallParser {
     if (raw is String) {
       final trimmed = raw.trim();
       if (trimmed.isEmpty) {
-        throw const View360CallException('Empty timestamp in incoming-call payload');
+        throw const View360CallException(
+          'Empty timestamp in incoming-call payload',
+        );
       }
 
       final intVal = int.tryParse(trimmed);
@@ -149,10 +181,14 @@ class IncomingCallParser {
         return parsedFormatted;
       }
 
-      throw View360CallException('Invalid timestamp format in incoming-call payload: "$raw"');
+      throw View360CallException(
+        'Invalid timestamp format in incoming-call payload: "$raw"',
+      );
     }
 
-    throw View360CallException('Unsupported timestamp type: ${raw.runtimeType}');
+    throw View360CallException(
+      'Unsupported timestamp type: ${raw.runtimeType}',
+    );
   }
 
   static DateTime? _parseFormattedDate(String input) {
@@ -224,7 +260,8 @@ class IncomingCallParser {
     String? tzRaw,
   ) {
     final offsetStr = _normalizeTimezoneOffset(tzRaw);
-    final isoString = '${year.toString().padLeft(4, '0')}-'
+    final isoString =
+        '${year.toString().padLeft(4, '0')}-'
         '${month.toString().padLeft(2, '0')}-'
         '${day.toString().padLeft(2, '0')}T'
         '${hour.toString().padLeft(2, '0')}:'

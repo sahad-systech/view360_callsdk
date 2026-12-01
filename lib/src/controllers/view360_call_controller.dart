@@ -1,5 +1,3 @@
-import 'dart:developer';
-
 import 'package:flutter/foundation.dart';
 
 import '../core/view360_call_config.dart';
@@ -39,9 +37,6 @@ class View360CallController extends ChangeNotifier {
         participantName: participantName,
       );
 
-      log('LiveKit URL: ${config.serverUrl}');
-      log('Connecting to room: $roomName');
-
       await _liveKitService.connect(serverUrl: config.serverUrl, token: token);
 
       _updateState(
@@ -51,10 +46,8 @@ class View360CallController extends ChangeNotifier {
           isSpeakerOn: _liveKitService.isSpeakerOn,
         ),
       );
-
-      log('LiveKit connected successfully');
     } catch (error, stackTrace) {
-      log('LiveKit connection failed: $error', stackTrace: stackTrace);
+      debugPrint('LiveKit connection failed: $error\n$stackTrace');
 
       _updateState(
         View360CallState(

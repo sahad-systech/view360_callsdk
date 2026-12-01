@@ -19,7 +19,14 @@ class View360CallConfig {
   final String? apiBaseUrl;
 
   /// The user identifier (ID, username, or email) used to register the FCM device token.
+  /// If omitted, can be automatically obtained by registering via [userName] and [userEmail].
   final String? userId;
+
+  /// Optional user name for registering the user with the backend API via `POST /api/users/register`.
+  final String? userName;
+
+  /// Optional user email for registering the user with the backend API via `POST /api/users/register`.
+  final String? userEmail;
 
   /// Optional device identifier sent when registering the FCM token.
   final String? deviceId;
@@ -37,8 +44,13 @@ class View360CallConfig {
     required this.tokenProvider,
     this.apiBaseUrl,
     this.userId,
+    String? userName,
+    String? name,
+    String? userEmail,
+    String? email,
     this.deviceId,
     this.deviceType,
     this.autoConnectOnAccept = false,
-  });
+  })  : userName = userName ?? name,
+        userEmail = userEmail ?? email;
 }

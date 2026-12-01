@@ -83,6 +83,7 @@ A reusable Flutter SDK for handling audio/video calls with LiveKit, Firebase Clo
 ```
 
 #### B. Enable Capabilities in Xcode:
+
 1. Under **Signing & Capabilities**, add **Push Notifications**.
 2. Add **Background Modes** and check:
    - **Voice over IP**
@@ -137,7 +138,8 @@ class _CallScreenState extends State<CallScreen> {
       config: View360CallConfig(
         serverUrl: 'wss://livekit.example.com',
         apiBaseUrl: 'https://backend.example.com',
-        userId: 'user_123',
+        userName: 'userb',               // Automatically registers user on init
+        userEmail: 'userb@example.com',   // and stores returned userId
         deviceId: 'device_abc',
         autoConnectOnAccept: true, // Automatically joins room when user accepts
         tokenProvider: ({
@@ -154,7 +156,7 @@ class _CallScreenState extends State<CallScreen> {
     call.onCallAccepted = (CallActionEvent action) {
       debugPrint('Call accepted: ${action.callId} for room: ${action.roomName}');
       // If autoConnectOnAccept is false, connect manually:
-      // call.connect(roomName: action.roomName!, participantName: 'user_123');
+      // call.connect(roomName: action.roomName!, participantName: call.userId ?? 'Guest');
     };
 
     // 2. Listen for user declining the call
@@ -167,7 +169,7 @@ class _CallScreenState extends State<CallScreen> {
       debugPrint('Call cancelled by caller: $callId');
     };
 
-    // 4. Initialize SDK (requests permissions, registers FCM token, sets up listeners)
+    // 4. Initialize SDK (registers user if userName/email provided, stores userId, registers FCM token)
     call.initialize();
   }
 
@@ -191,6 +193,85 @@ class _CallScreenState extends State<CallScreen> {
   }
 }
 ```
+
+---
+
+## Backend APIs & User ID Management
+
+### 1. User Registration API
+
+Register a new user and automatically store their user `id` in the SDK:
+
+- **Method**: `POST`
+- **URL**: `/api/users/register`
+- **Headers**:
+  ```http
+  Content-Type: application/json
+  ```
+- **Request Body**:
+  ```json
+  {
+    "name": "userb",
+    "email": "userb@example.com"
+  }
+  ```
+- **Success Response (200 OK)**:
+  ```json
+  {
+    "success": true,
+    "message": "User registered successfully",
+    "data": {
+      "id": "8963643c-b29b-4f48-be2d-90f6c82fac76",
+      "name": "userb",
+      "email": "userc@example.com",
+      "createdAt": "2026-11-30T07:08:03.629Z"
+    }
+  }
+  ```
+
+#### Usage in Flutter:
+
+```dart
+// Register user via View360Call (stores the user id and optionally auto-registers FCM token)
+final response = await call.registerUser(
+  name: 'userb',
+  email: 'userb@example.com',
+);
+
+if (response.success) {
+  final userId = response.data?.id; // e.g. "8963643c-b29b-4f48-be2d-90f6c82fac76"
+  print('User registered with ID: $userId');
+  print('Stored ID: ${call.userId}');
+}
+```
+
+Or using `UserService` directly:
+
+```dart
+final response = await UserService.register(
+  baseUrl: 'https://51.170.91.54',
+  name: 'userb',
+  email: 'userb@example.com',
+);
+```
+
+### 2. FCM Device Token Backend Registration
+
+- **Method**: `POST`
+- **URL**: `/api/users/fcm-token`
+- **Headers**:
+  ```http
+  Content-Type: application/json
+  ```
+- **Request Body**:
+  ```json
+  {
+    "userId": "8963643c-b29b-4f48-be2d-90f6c82fac76",
+    "fcmToken": "PASTE_DEVICE_FCM_TOKEN",
+    "deviceType": "android",
+    "deviceId": "optional-device-id"
+  }
+  ```
 
 ---
 
@@ -238,4 +319,5 @@ When the caller hangs up before the receiver answers, send:
   }
 }
 ```
+
 The SDK will automatically dismiss the ringing notification.

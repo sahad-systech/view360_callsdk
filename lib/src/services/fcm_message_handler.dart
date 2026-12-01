@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:developer';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/incoming_call_event.dart';
 import 'call_notification_service.dart';
@@ -97,7 +97,6 @@ class FCMMessageHandlerService {
     }
 
     if (_isInitialized) {
-      log('View360Call: FCMMessageHandlerService already initialized, skipping duplicate listener registration.');
       return;
     }
     _isInitialized = true;
@@ -108,7 +107,7 @@ class FCMMessageHandlerService {
     _onMessageSubscription = onMessageStream.listen(
       _handleRemoteMessage,
       onError: (error, stackTrace) {
-        log('View360Call: FCM onMessage error: $error', error: error, stackTrace: stackTrace);
+        debugPrint('View360Call: FCM onMessage error: $error\n$stackTrace');
       },
     );
 
@@ -118,7 +117,9 @@ class FCMMessageHandlerService {
     _onMessageOpenedAppSubscription = onMessageOpenedAppStream.listen(
       _handleRemoteMessage,
       onError: (error, stackTrace) {
-        log('View360Call: FCM onMessageOpenedApp error: $error', error: error, stackTrace: stackTrace);
+        debugPrint(
+          'View360Call: FCM onMessageOpenedApp error: $error\n$stackTrace',
+        );
       },
     );
 
@@ -139,7 +140,6 @@ class FCMMessageHandlerService {
         final messageId = initialMessage.messageId;
         if (_initialMessageHandled ||
             (messageId != null && messageId == _handledInitialMessageId)) {
-          log('View360Call: Initial message already processed ($messageId)');
           return;
         }
 
@@ -148,10 +148,8 @@ class FCMMessageHandlerService {
         _handleRemoteMessage(initialMessage);
       }
     } catch (error, stackTrace) {
-      log(
-        'View360Call: Error checking getInitialMessage: $error',
-        error: error,
-        stackTrace: stackTrace,
+      debugPrint(
+        'View360Call: Error checking getInitialMessage: $error\n$stackTrace',
       );
     }
   }
@@ -167,7 +165,6 @@ class FCMMessageHandlerService {
     if (IncomingCallParser.isCancelCall(data)) {
       final callId = IncomingCallParser.parseCancelCallId(data);
       if (callId != null) {
-        log('View360Call: Remote call cancellation received for $callId');
         CallNotificationService.endCall(callId);
         _deliverCancelEvent(callId);
       }
@@ -186,10 +183,8 @@ class FCMMessageHandlerService {
       CallNotificationService.showIncomingCall(event);
       _deliverEvent(event);
     } catch (error, stackTrace) {
-      log(
-        'View360Call: Failed to parse incoming-call payload: $error',
-        error: error,
-        stackTrace: stackTrace,
+      debugPrint(
+        'View360Call: Failed to parse incoming-call payload: $error\n$stackTrace',
       );
       if (!_incomingCallController.isClosed) {
         _incomingCallController.addError(error, stackTrace);
