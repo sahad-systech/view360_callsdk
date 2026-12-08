@@ -113,8 +113,14 @@ class UserService {
         statusCode: response.statusCode,
       );
 
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        final registeredId = parsedResponse.data?.id;
+      final registeredId = parsedResponse.data?.id.trim();
+      final isSuccess = response.statusCode >= 200 && response.statusCode < 300;
+      final isExistingUserConflict =
+          response.statusCode == 409 &&
+          registeredId != null &&
+          registeredId.isNotEmpty;
+
+      if (isSuccess || isExistingUserConflict) {
         if (registeredId != null && registeredId.isNotEmpty && storeUserId) {
           _userId = registeredId;
           await _storage.saveUserId(registeredId);

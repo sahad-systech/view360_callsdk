@@ -31,8 +31,8 @@ class UserRegistrationResponse {
   }) {
     RegisteredUser? parsedData;
     final rawData = json['data'];
-    if (rawData != null && rawData is Map<String, dynamic>) {
-      parsedData = RegisteredUser.fromJson(rawData);
+    if (rawData is Map) {
+      parsedData = RegisteredUser.fromJson(Map<String, dynamic>.from(rawData));
     }
 
     return UserRegistrationResponse(
@@ -44,6 +44,16 @@ class UserRegistrationResponse {
       statusCode: statusCode,
     );
   }
+
+  /// Whether the server indicated the user is already registered (HTTP 409 Conflict).
+  bool get isAlreadyRegistered => statusCode == 409;
+
+  /// Whether the response includes a non-empty user ID in [data].
+  bool get hasUserId => data != null && data!.id.trim().isNotEmpty;
+
+  /// Whether the response can be used to identify a user (either newly registered
+  /// or returned in a 409 Conflict response for an existing user).
+  bool get hasUsableUser => (success || isAlreadyRegistered) && hasUserId;
 
   /// Converts this response to a JSON-compatible map.
   Map<String, dynamic> toJson() {

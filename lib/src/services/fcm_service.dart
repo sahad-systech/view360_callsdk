@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/view360_call_exception.dart';
 import '../models/user_registration_response.dart';
+import 'user_service.dart';
 import 'user_storage.dart';
 
 /// Service responsible for FCM device token retrieval, caching,
@@ -98,7 +100,7 @@ class FCMService {
       // ignore: deprecated_member_use
       final token = await _instance.getToken(vapidKey: vapidKey);
       _fcmToken = token;
-
+      log(token ?? 'null', name: 'FCMService - FCM token');
       if (token != null && registerToServer) {
         final targetBaseUrl = baseUrl ?? _baseUrl;
 
@@ -285,37 +287,37 @@ class FCMService {
       return const UserRegistrationResponse(success: false, message: msg);
     }
 
+    final userService = UserService(
+      httpClient: _client,
+      storage: _userStorage,
+      baseUrl: effectiveBaseUrl,
+      initialUserId: _userId,
+    );
+
     try {
-      final uri = buildUserRegistrationUri(effectiveBaseUrl);
-      final body = <String, dynamic>{
-        'name': name.trim(),
-        'email': email.trim(),
-      };
-
-      final response = await _client.post(
-        uri,
-        headers: const {'Content-Type': 'application/json'},
-        body: jsonEncode(body),
+      final parsedResponse = await userService.registerUser(
+        name: name,
+        email: email,
+        baseUrl: effectiveBaseUrl,
+        storeUserId: storeUserId,
+        throwOnError: throwOnError,
       );
 
-      Map<String, dynamic> jsonResponse = {};
-      try {
-        final decoded = jsonDecode(response.body);
-        if (decoded is Map<String, dynamic>) {
-          jsonResponse = decoded;
-        }
-      } catch (_) {}
+      final registeredId = parsedResponse.data?.id.trim();
+      final isSuccess =
+          parsedResponse.statusCode != null &&
+          parsedResponse.statusCode! >= 200 &&
+          parsedResponse.statusCode! < 300;
+      final isExistingUserConflict =
+          parsedResponse.statusCode == 409 &&
+          registeredId != null &&
+          registeredId.isNotEmpty;
 
-      final parsedResponse = UserRegistrationResponse.fromJson(
-        jsonResponse,
-        statusCode: response.statusCode,
-      );
-
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        final registeredId = parsedResponse.data?.id;
-        if (registeredId != null && registeredId.isNotEmpty && storeUserId) {
+      if ((isSuccess || isExistingUserConflict) &&
+          registeredId != null &&
+          registeredId.isNotEmpty) {
+        if (storeUserId) {
           _userId = registeredId;
-          await _userStorage.saveUserId(registeredId);
         }
 
         if (autoRegisterToken && _fcmToken != null && _userId != null) {
@@ -324,27 +326,11 @@ class FCMService {
             baseUrl: effectiveBaseUrl,
           );
         }
+      }
 
-        return parsedResponse;
-      } else {
-        final errorMsg = parsedResponse.message.isNotEmpty
-            ? parsedResponse.message
-            : 'Failed to register user. HTTP ${response.statusCode}: ${response.body}';
-        if (throwOnError) {
-          throw View360CallException(errorMsg);
-        }
-        return parsedResponse;
-      }
-    } catch (e, stackTrace) {
-      debugPrint('View360 FCM user registration exception: $e\n$stackTrace');
-      if (throwOnError) {
-        if (e is View360CallException) rethrow;
-        throw View360CallException('Error registering user: $e', cause: e);
-      }
-      return UserRegistrationResponse(
-        success: false,
-        message: 'Error registering user: $e',
-      );
+      return parsedResponse;
+    } finally {
+      userService.dispose();
     }
   }
 

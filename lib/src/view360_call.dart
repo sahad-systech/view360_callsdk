@@ -218,9 +218,9 @@ class View360Call {
             baseUrl: effectiveBaseUrl,
             storeUserId: true,
           );
-          if (regResponse.success && regResponse.data?.id != null) {
+          if (regResponse.hasUsableUser) {
             debugPrint(
-              'View360Call init: User registered successfully. Stored ID: ${regResponse.data!.id}',
+              'View360Call init: User resolved successfully (${regResponse.isAlreadyRegistered ? "existing" : "new"}). Stored ID: ${regResponse.data!.id}',
             );
           }
         } catch (e, stackTrace) {
@@ -476,8 +476,8 @@ class View360Call {
       throwOnError: throwOnError,
     );
 
-    if (response.success && response.data?.id != null) {
-      final newUserId = response.data!.id;
+    if (response.hasUsableUser) {
+      final newUserId = response.data!.id.trim();
       _fcmService.setConfig(userId: newUserId);
 
       if (autoRegisterFCMToken &&
