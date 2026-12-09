@@ -330,6 +330,51 @@ final tokenResponse = await LiveKitService.generateToken(
 );
 ```
 
+### 4. Call Initiation API
+
+Initiate an outgoing call to a receiver and create a call room:
+
+- **Method**: `POST`
+- **URL**: `/api/calls/initiate`
+- **Headers**:
+  ```http
+  Content-Type: application/json
+  Authorization: Bearer <LIVEKIT_TOKEN>
+  ```
+- **Request Body**:
+  ```json
+  {
+    "receiverId": "9587"
+  }
+  ```
+- **Success Response (200 OK)**:
+  ```json
+  {
+    "success": true,
+    "message": "Call initiated successfully",
+    "data": {
+      "callId": "9cb6d067-2971-4cc6-9d77-7f8dc9ecfb6a",
+      "callerId": "8add17f2-3f42-48b8-b8f1-a697e710403b",
+      "receiverId": "9587",
+      "roomName": "call-9cb6d067-2971-4cc6-9d77-7f8dc9ecfb6a",
+      "status": "ringing"
+    }
+  }
+  ```
+
+#### Usage in Flutter:
+
+```dart
+// Uses cached LiveKit token (or automatically fetches one via POST /token)
+final callResponse = await call.initiateCall(receiverId: '9587');
+
+if (callResponse.success && callResponse.data != null) {
+  print('Call ID: ${callResponse.data!.callId}');
+  print('Room: ${callResponse.data!.roomName}');
+  print('Status: ${callResponse.data!.status}');
+}
+```
+
 ---
 
 ## Push Payload Contracts

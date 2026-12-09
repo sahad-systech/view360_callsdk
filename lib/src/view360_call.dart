@@ -5,10 +5,12 @@ import 'package:flutter/widgets.dart';
 import 'controllers/view360_call_controller.dart';
 import 'core/view360_call_config.dart';
 import 'models/call_action_event.dart';
+import 'models/call_initiation_response.dart';
 import 'models/incoming_call_event.dart';
 import 'models/livekit_token_response.dart';
 import 'models/user_registration_response.dart';
 import 'services/call_notification_service.dart';
+import 'services/call_service.dart';
 import 'services/fcm_message_handler.dart';
 import 'services/fcm_service.dart';
 import 'services/incoming_call_parser.dart';
@@ -23,6 +25,7 @@ class View360Call {
   final FCMMessageHandlerService _fcmMessageHandler;
   final UserService _userService;
   final LiveKitService _liveKitService;
+  late final CallService _callService;
   final View360CallConfig config;
   bool _isInitialized = false;
 
@@ -60,6 +63,7 @@ class View360Call {
     UserService? userService,
     UserStorage? userStorage,
     LiveKitService? liveKitService,
+    CallService? callService,
   }) : _fcmMessageHandler = fcmMessageHandler ?? FCMMessageHandlerService(),
        _userService =
            userService ??
@@ -88,6 +92,14 @@ class View360Call {
                  config.apiBaseUrl ??
                  LiveKitService.deriveHttpBaseUrl(config.serverUrl),
            ) {
+    _callService =
+        callService ??
+        CallService(
+          liveKitService: _liveKitService,
+          baseUrl:
+              config.apiBaseUrl ??
+              LiveKitService.deriveHttpBaseUrl(config.serverUrl),
+        );
     controller = View360CallController(
       config: config,
       liveKitService: _liveKitService,
@@ -106,6 +118,9 @@ class View360Call {
 
   /// The underlying LiveKit service used for token generation and room calling.
   LiveKitService get liveKitService => _liveKitService;
+
+  /// The underlying call service used for initiating calls via `POST /api/calls/initiate`.
+  CallService get callService => _callService;
 
   /// The most recent LiveKit token response generated via [genLiveKitToken] or [initialize].
   LiveKitTokenResponse? get liveKitTokenResponse =>
@@ -259,6 +274,7 @@ class View360Call {
     // 4. Generate LiveKit token via POST /token if room & participant are provided
     if (effectiveBaseUrl != null && effectiveBaseUrl.isNotEmpty) {
       _liveKitService.setConfig(baseUrl: effectiveBaseUrl);
+      _callService.setConfig(baseUrl: effectiveBaseUrl);
     }
 
     final effectiveRoomName = roomName ?? config.roomName;
@@ -493,6 +509,41 @@ class View360Call {
     return response;
   }
 
+  /// Initiates an outgoing call to [receiverId] via `POST /api/calls/initiate`.
+  ///
+  /// Uses [bearerToken] if supplied, otherwise reuses [liveKitToken] or generates
+  /// a new LiveKit token via `POST /token` (`LiveKitService.buildTokenUri`).
+  Future<CallInitiationResponse> initiateCall({
+    required String receiverId,
+    String? bearerToken,
+    String? baseUrl,
+    String? roomName,
+    String? participantName,
+    bool forceRefreshToken = false,
+    bool throwOnError = false,
+  }) {
+    final effectiveBaseUrl =
+        baseUrl ??
+        config.apiBaseUrl ??
+        LiveKitService.deriveHttpBaseUrl(config.serverUrl);
+    final effectiveRoomName = roomName ?? config.roomName;
+    final effectiveParticipantName =
+        participantName ??
+        config.participantName ??
+        userId ??
+        config.userName;
+
+    return _callService.initiateCall(
+      receiverId: receiverId,
+      bearerToken: bearerToken,
+      baseUrl: effectiveBaseUrl,
+      roomName: effectiveRoomName,
+      participantName: effectiveParticipantName,
+      forceRefreshToken: forceRefreshToken,
+      throwOnError: throwOnError,
+    );
+  }
+
   /// Cancels an active call notification by [callId].
   Future<void> cancelCall(String callId) async {
     await CallNotificationService.endCall(callId);
@@ -523,6 +574,7 @@ class View360Call {
     _userService.dispose();
     _fcmService.dispose();
     _fcmMessageHandler.dispose();
+    _callService.dispose();
     _liveKitService.dispose();
     controller.dispose();
     CallNotificationService.dispose();
