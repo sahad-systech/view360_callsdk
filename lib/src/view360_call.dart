@@ -4,8 +4,12 @@ import 'package:flutter/widgets.dart';
 
 import 'controllers/view360_call_controller.dart';
 import 'core/view360_call_config.dart';
+import 'core/view360_call_state.dart';
+import 'models/call_accept_response.dart';
 import 'models/call_action_event.dart';
+import 'models/call_end_response.dart';
 import 'models/call_initiation_response.dart';
+import 'models/call_status_response.dart';
 import 'models/incoming_call_event.dart';
 import 'models/livekit_token_response.dart';
 import 'models/user_registration_response.dart';
@@ -96,10 +100,15 @@ class View360Call {
         callService ??
         CallService(
           liveKitService: _liveKitService,
+          userStorage: userStorage ?? _userService.storage,
           baseUrl:
               config.apiBaseUrl ??
               LiveKitService.deriveHttpBaseUrl(config.serverUrl),
+          userId: config.userId,
         );
+    if (_callService.userId == null && config.userId != null) {
+      _callService.setConfig(userId: config.userId);
+    }
     controller = View360CallController(
       config: config,
       liveKitService: _liveKitService,
@@ -119,7 +128,7 @@ class View360Call {
   /// The underlying LiveKit service used for token generation and room calling.
   LiveKitService get liveKitService => _liveKitService;
 
-  /// The underlying call service used for initiating calls via `POST /api/calls/initiate`.
+  /// The underlying call service used for call lifecycle APIs (`/api/calls/*`).
   CallService get callService => _callService;
 
   /// The most recent LiveKit token response generated via [genLiveKitToken] or [initialize].
@@ -255,6 +264,7 @@ class View360Call {
       if (effectiveUserId != null) {
         _userService.setConfig(userId: effectiveUserId);
         _fcmService.setConfig(userId: effectiveUserId);
+        _callService.setConfig(userId: effectiveUserId);
       }
 
       // 3. Initialize FCM and register token with backend server
@@ -433,19 +443,131 @@ class View360Call {
     }
   }
 
-  /// Accepts an incoming call: dismisses the call notification and connects to LiveKit.
-  Future<void> acceptCall(IncomingCallEvent event) async {
-    await CallNotificationService.endCall(event.callId);
-    await connect(
-      roomName: event.roomName,
-      participantName:
-          config.participantName ?? config.userName ?? userId ?? 'Guest',
+  /// Accepts an incoming call via `POST /api/calls/accept`, dismisses the call
+  /// notification, and optionally connects to the returned LiveKit room.
+  Future<CallAcceptResponse> acceptCall(
+    IncomingCallEvent event, {
+    String? bearerToken,
+    String? userId,
+    String? baseUrl,
+    bool connectToRoom = true,
+    bool dismissNotification = true,
+    bool throwOnError = false,
+  }) async {
+    if (dismissNotification) {
+      await CallNotificationService.endCall(event.callId);
+    }
+
+    final effectiveBaseUrl = _resolveEffectiveBaseUrl(baseUrl);
+    if (effectiveBaseUrl == null || effectiveBaseUrl.trim().isEmpty) {
+      if (connectToRoom) {
+        await connect(
+          roomName: event.roomName,
+          participantName:
+              config.participantName ??
+              config.userName ??
+              this.userId ??
+              'Guest',
+        );
+      }
+      return CallAcceptResponse(
+        success: true,
+        message: 'Call accepted locally',
+        data: AcceptedCall(
+          callId: event.callId,
+          roomName: event.roomName,
+          serverUrl: config.serverUrl,
+          status: 'accepted',
+        ),
+      );
+    }
+
+    final response = await _callService.acceptCall(
+      callId: event.callId,
+      bearerToken: bearerToken,
+      userId: userId,
+      baseUrl: effectiveBaseUrl,
+      throwOnError: throwOnError,
+    );
+
+    if (connectToRoom && response.success && response.data != null) {
+      await connectToAcceptedCall(
+        response.data!,
+        fallbackRoomName: event.roomName,
+      );
+    }
+
+    return response;
+  }
+
+  /// Accepts a ringing call by [callId] via `POST /api/calls/accept`.
+  Future<CallAcceptResponse> acceptCallById({
+    required String callId,
+    String? bearerToken,
+    String? userId,
+    String? baseUrl,
+    bool connectToRoom = false,
+    bool dismissNotification = true,
+    bool throwOnError = false,
+  }) async {
+    if (dismissNotification) {
+      await CallNotificationService.endCall(callId);
+    }
+
+    final response = await _callService.acceptCall(
+      callId: callId,
+      bearerToken: bearerToken,
+      userId: userId,
+      baseUrl: _resolveEffectiveBaseUrl(baseUrl),
+      throwOnError: throwOnError,
+    );
+
+    if (connectToRoom && response.success && response.data != null) {
+      await connectToAcceptedCall(response.data!);
+    }
+
+    return response;
+  }
+
+  /// Rejects/declines an incoming call via `POST /api/calls/reject` and dismisses the notification.
+  Future<CallRejectResponse> rejectCall(
+    IncomingCallEvent event, {
+    String? bearerToken,
+    String? userId,
+    String? baseUrl,
+    bool dismissNotification = true,
+    bool throwOnError = false,
+  }) {
+    return rejectCallById(
+      callId: event.callId,
+      bearerToken: bearerToken,
+      userId: userId,
+      baseUrl: baseUrl,
+      dismissNotification: dismissNotification,
+      throwOnError: throwOnError,
     );
   }
 
-  /// Rejects/declines an incoming call and dismisses the notification.
-  Future<void> rejectCall(IncomingCallEvent event) async {
-    await CallNotificationService.endCall(event.callId);
+  /// Rejects a ringing call by [callId] via `POST /api/calls/reject`.
+  Future<CallRejectResponse> rejectCallById({
+    required String callId,
+    String? bearerToken,
+    String? userId,
+    String? baseUrl,
+    bool dismissNotification = true,
+    bool throwOnError = false,
+  }) async {
+    if (dismissNotification) {
+      await CallNotificationService.endCall(callId);
+    }
+
+    return _callService.rejectCall(
+      callId: callId,
+      bearerToken: bearerToken,
+      userId: userId,
+      baseUrl: _resolveEffectiveBaseUrl(baseUrl),
+      throwOnError: throwOnError,
+    );
   }
 
   /// Generates a LiveKit room token via `POST /token`.
@@ -495,6 +617,7 @@ class View360Call {
     if (response.hasUsableUser) {
       final newUserId = response.data!.id.trim();
       _fcmService.setConfig(userId: newUserId);
+      _callService.setConfig(userId: newUserId);
 
       if (autoRegisterFCMToken &&
           fcmToken != null &&
@@ -512,30 +635,30 @@ class View360Call {
   /// Initiates an outgoing call to [receiverId] via `POST /api/calls/initiate`.
   ///
   /// Uses [bearerToken] if supplied, otherwise reuses [liveKitToken] or generates
-  /// a new LiveKit token via `POST /token` (`LiveKitService.buildTokenUri`).
+  /// a new LiveKit token via `POST /token` (`LiveKitService.buildTokenUri`),
+  /// or uses [userId] (`x-user-id`).
   Future<CallInitiationResponse> initiateCall({
     required String receiverId,
     String? bearerToken,
+    String? userId,
     String? baseUrl,
     String? roomName,
     String? participantName,
     bool forceRefreshToken = false,
     bool throwOnError = false,
   }) {
-    final effectiveBaseUrl =
-        baseUrl ??
-        config.apiBaseUrl ??
-        LiveKitService.deriveHttpBaseUrl(config.serverUrl);
+    final effectiveBaseUrl = _resolveEffectiveBaseUrl(baseUrl);
     final effectiveRoomName = roomName ?? config.roomName;
     final effectiveParticipantName =
         participantName ??
         config.participantName ??
-        userId ??
+        this.userId ??
         config.userName;
 
     return _callService.initiateCall(
       receiverId: receiverId,
       bearerToken: bearerToken,
+      userId: userId,
       baseUrl: effectiveBaseUrl,
       roomName: effectiveRoomName,
       participantName: effectiveParticipantName,
@@ -544,19 +667,103 @@ class View360Call {
     );
   }
 
-  /// Cancels an active call notification by [callId].
-  Future<void> cancelCall(String callId) async {
-    await CallNotificationService.endCall(callId);
+  /// Ends an active (accepted) call via `POST /api/calls/end`, optionally
+  /// dismissing the call notification and disconnecting from the LiveKit room.
+  Future<CallEndResponse> endCall({
+    required String callId,
+    String? bearerToken,
+    String? userId,
+    String? baseUrl,
+    bool disconnectRoom = true,
+    bool dismissNotification = true,
+    bool throwOnError = false,
+  }) async {
+    final response = await _callService.endCall(
+      callId: callId,
+      bearerToken: bearerToken,
+      userId: userId,
+      baseUrl: _resolveEffectiveBaseUrl(baseUrl),
+      throwOnError: throwOnError,
+    );
+
+    if (dismissNotification) {
+      await CallNotificationService.endCall(callId);
+    }
+
+    if (disconnectRoom &&
+        controller.state.status != View360CallStatus.disconnected) {
+      await disconnect();
+    }
+
+    return response;
+  }
+
+  /// Cancels an unanswered (ringing) call via `POST /api/calls/cancel` and
+  /// optionally dismisses the active call notification by [callId].
+  Future<CallCancelResponse> cancelCall(
+    String callId, {
+    String? bearerToken,
+    String? userId,
+    String? baseUrl,
+    bool dismissNotification = true,
+    bool throwOnError = false,
+  }) async {
+    if (dismissNotification) {
+      await CallNotificationService.endCall(callId);
+    }
+
+    return _callService.cancelCall(
+      callId: callId,
+      bearerToken: bearerToken,
+      userId: userId,
+      baseUrl: _resolveEffectiveBaseUrl(baseUrl),
+      throwOnError: throwOnError,
+    );
   }
 
   /// Connects to a LiveKit call room.
   Future<void> connect({
     required String roomName,
     required String participantName,
+    String? serverUrl,
+    String? token,
   }) {
     return controller.connect(
       roomName: roomName,
       participantName: participantName,
+      serverUrl: serverUrl,
+      token: token,
+    );
+  }
+
+  String? _resolveEffectiveBaseUrl(String? baseUrl) =>
+      baseUrl ??
+      config.apiBaseUrl ??
+      LiveKitService.deriveHttpBaseUrl(config.serverUrl);
+
+  /// Connects to the LiveKit room using credentials from an [AcceptedCall].
+  Future<void> connectToAcceptedCall(
+    AcceptedCall accepted, {
+    String? fallbackRoomName,
+  }) async {
+    final effectiveRoomName = accepted.roomName.isNotEmpty
+        ? accepted.roomName
+        : (fallbackRoomName ?? '');
+    if (effectiveRoomName.isEmpty) return;
+
+    final receiverToken = accepted.receiver?.token.trim();
+    final participant =
+        accepted.receiver?.participantName.trim().isNotEmpty == true
+        ? accepted.receiver!.participantName.trim()
+        : (config.participantName ?? config.userName ?? userId ?? 'Guest');
+
+    await connect(
+      roomName: effectiveRoomName,
+      participantName: participant,
+      serverUrl: accepted.serverUrl.isNotEmpty ? accepted.serverUrl : null,
+      token: (receiverToken != null && receiverToken.isNotEmpty)
+          ? receiverToken
+          : null,
     );
   }
 

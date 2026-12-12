@@ -16,6 +16,9 @@ typedef CallNotificationHandler = Future<void> Function(CallKitParams params);
 class CallNotificationService {
   static final Map<String, DateTime> _recentlyHandledCalls = {};
   static const Duration _deduplicationWindow = Duration(seconds: 15);
+  static final Map<String, DateTime> _suppressedDismissalCalls = {};
+  static DateTime? _suppressedEndAllAt;
+  static const Duration _dismissalSuppressionWindow = Duration(seconds: 3);
 
   static StreamSubscription<CallEvent?>? _callEventSubscription;
   static final StreamController<CallActionEvent> _actionController =
@@ -125,7 +128,15 @@ class CallNotificationService {
   }
 
   /// Dismisses an active call notification by its [callId].
+  ///
+  /// Suppresses synthetic `decline` / `ended` CallKit callbacks triggered by
+  /// programmatically ending an unanswered or active notification.
   static Future<void> endCall(String callId) async {
+    final trimmed = callId.trim();
+    if (trimmed.isNotEmpty) {
+      _cleanExpiredDismissalSuppressions();
+      _suppressedDismissalCalls[trimmed] = DateTime.now();
+    }
     try {
       await FlutterCallkitIncoming.endCall(callId);
     } catch (e) {
@@ -137,6 +148,7 @@ class CallNotificationService {
 
   /// Dismisses all active call notifications.
   static Future<void> endAllCalls() async {
+    _suppressedEndAllAt = DateTime.now();
     try {
       await FlutterCallkitIncoming.endAllCalls();
     } catch (e) {
@@ -144,6 +156,29 @@ class CallNotificationService {
         'View360Call CallNotificationService: Failed to end all calls: $e',
       );
     }
+  }
+
+  static void _cleanExpiredDismissalSuppressions() {
+    final now = DateTime.now();
+    _suppressedDismissalCalls.removeWhere(
+      (_, time) => now.difference(time) > _dismissalSuppressionWindow,
+    );
+    if (_suppressedEndAllAt != null &&
+        now.difference(_suppressedEndAllAt!) > _dismissalSuppressionWindow) {
+      _suppressedEndAllAt = null;
+    }
+  }
+
+  static bool _shouldSuppressAction(CallActionEvent action) {
+    if (action.actionType != CallActionType.decline &&
+        action.actionType != CallActionType.ended) {
+      return false;
+    }
+    _cleanExpiredDismissalSuppressions();
+    if (_suppressedEndAllAt != null) {
+      return true;
+    }
+    return _suppressedDismissalCalls.containsKey(action.callId.trim());
   }
 
   /// Initializes the listener for CallKit user actions (Accept, Decline, Timeout, Ended).
@@ -159,6 +194,9 @@ class CallNotificationService {
         if (callEvent == null) return;
         final action = _mapCallEvent(callEvent);
         if (action != null) {
+          if (_shouldSuppressAction(action)) {
+            return;
+          }
           if (!_actionController.isClosed) {
             _actionController.add(action);
           }
@@ -247,5 +285,7 @@ class CallNotificationService {
     _callEventSubscription?.cancel();
     _callEventSubscription = null;
     _recentlyHandledCalls.clear();
+    _suppressedDismissalCalls.clear();
+    _suppressedEndAllAt = null;
   }
 }

@@ -10,16 +10,32 @@ import '../models/livekit_token_response.dart';
 /// Service responsible for generating LiveKit access tokens (`POST /token`)
 /// and managing LiveKit room connectivity and audio controls.
 class LiveKitService {
+  static const ConnectOptions _defaultConnectOptions = ConnectOptions(
+    timeouts: Timeouts(
+      connection: Duration(seconds: 25),
+      debounce: Duration(milliseconds: 20),
+      publish: Duration(seconds: 15),
+      subscribe: Duration(seconds: 15),
+      peerConnection: Duration(seconds: 20),
+      iceRestart: Duration(seconds: 15),
+    ),
+  );
+
   final http.Client? _httpClient;
+  final ConnectOptions _connectOptions;
   http.Client? _internalClient;
   String? _baseUrl;
   LiveKitTokenResponse? _lastTokenResponse;
 
   Room? _room;
 
-  LiveKitService({http.Client? httpClient, String? baseUrl})
-    : _httpClient = httpClient,
-      _baseUrl = baseUrl;
+  LiveKitService({
+    http.Client? httpClient,
+    String? baseUrl,
+    ConnectOptions? connectOptions,
+  }) : _httpClient = httpClient,
+       _baseUrl = baseUrl,
+       _connectOptions = connectOptions ?? _defaultConnectOptions;
 
   Room? get room => _room;
 
@@ -198,14 +214,22 @@ class LiveKitService {
       );
     }
 
+    final effectiveServerUrl = serverUrl.trim();
+    final effectiveToken = token.trim();
+    debugPrint('[LiveKitService] Connecting to serverUrl=$effectiveServerUrl');
+
     final room = Room();
     _room = room;
 
     try {
-      await room.connect(serverUrl, token);
+      await room.connect(
+        effectiveServerUrl,
+        effectiveToken,
+        connectOptions: _connectOptions,
+      );
     } catch (error, stackTrace) {
       debugPrint(
-        '[LiveKitService] Failure occurred during room.connect(): $error\n$stackTrace',
+        '[LiveKitService] Failure occurred during room.connect(serverUrl=$effectiveServerUrl): $error\n$stackTrace',
       );
 
       await _safeDisconnect(room);

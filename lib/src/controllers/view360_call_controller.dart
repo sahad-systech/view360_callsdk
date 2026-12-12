@@ -19,6 +19,8 @@ class View360CallController extends ChangeNotifier {
   Future<void> connect({
     required String roomName,
     required String participantName,
+    String? serverUrl,
+    String? token,
   }) async {
     if (_state.status == View360CallStatus.connecting ||
         _state.status == View360CallStatus.connected) {
@@ -33,11 +35,19 @@ class View360CallController extends ChangeNotifier {
     );
 
     try {
-      String token;
-      String effectiveServerUrl = config.serverUrl;
+      String resolvedToken;
+      String effectiveServerUrl =
+          (serverUrl != null && serverUrl.trim().isNotEmpty)
+          ? serverUrl.trim()
+          : config.serverUrl;
 
-      if (config.tokenProvider != null) {
-        token = await config.tokenProvider!(
+      if (token != null && token.trim().isNotEmpty) {
+        resolvedToken = token.trim();
+        if (effectiveServerUrl.isEmpty) {
+          effectiveServerUrl = _liveKitService.cachedServerUrl ?? '';
+        }
+      } else if (config.tokenProvider != null) {
+        resolvedToken = await config.tokenProvider!(
           roomName: roomName,
           participantName: participantName,
         );
@@ -53,8 +63,9 @@ class View360CallController extends ChangeNotifier {
           participantName: participantName,
           baseUrl: effectiveBaseUrl,
         );
-        token = tokenResponse.token;
-        if (tokenResponse.serverUrl.isNotEmpty) {
+        resolvedToken = tokenResponse.token;
+        if ((serverUrl == null || serverUrl.trim().isEmpty) &&
+            tokenResponse.serverUrl.isNotEmpty) {
           effectiveServerUrl = tokenResponse.serverUrl;
         }
       }
@@ -67,7 +78,7 @@ class View360CallController extends ChangeNotifier {
 
       await _liveKitService.connect(
         serverUrl: effectiveServerUrl,
-        token: token,
+        token: resolvedToken,
       );
 
       _updateState(

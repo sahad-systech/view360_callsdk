@@ -375,6 +375,35 @@ if (callResponse.success && callResponse.data != null) {
 }
 ```
 
+### 5. Accept, Reject, End & Cancel Call APIs
+
+All four call lifecycle endpoints authenticate via `Authorization: Bearer <token|userId>` or `x-user-id: <userId>` and accept `{ "callId": "..." }`:
+
+- `POST /api/calls/accept` -> `call.acceptCall(event)` / `call.acceptCallById(callId: ...)` / `CallService.accept(...)`
+- `POST /api/calls/reject` -> `call.rejectCall(event)` / `call.rejectCallById(callId: ...)` / `CallService.reject(...)`
+- `POST /api/calls/end` -> `call.endCall(callId: ...)` / `CallService.end(...)`
+- `POST /api/calls/cancel` -> `call.cancelCall(callId)` / `CallService.cancel(...)`
+
+#### Usage in Flutter:
+
+```dart
+// Accept an incoming call (notifies backend and connects using returned LiveKit token)
+final acceptRes = await call.acceptCall(incomingEvent);
+print('Server URL: ${acceptRes.data?.serverUrl}');
+
+// Reject an incoming call
+final rejectRes = await call.rejectCall(incomingEvent);
+print('Status: ${rejectRes.data?.status}');
+
+// End an active call (notifies backend, returns duration, and disconnects LiveKit)
+final endRes = await call.endCall(callId: callId);
+print('Duration (s): ${endRes.data?.duration}');
+
+// Cancel an unanswered ringing call
+final cancelRes = await call.cancelCall(callId);
+print('Status: ${cancelRes.data?.status}');
+```
+
 ---
 
 ## Push Payload Contracts
