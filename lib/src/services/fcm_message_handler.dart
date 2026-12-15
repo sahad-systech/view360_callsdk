@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart';
 
+import '../core/view360_logger.dart';
 import '../models/incoming_call_event.dart';
 import 'call_notification_service.dart';
 import 'incoming_call_parser.dart';
@@ -41,9 +41,9 @@ class FCMMessageHandlerService {
     Stream<RemoteMessage>? onMessageStream,
     Stream<RemoteMessage>? onMessageOpenedAppStream,
     Future<RemoteMessage?> Function()? getInitialMessageFn,
-  })  : _customOnMessageStream = onMessageStream,
-        _customOnMessageOpenedAppStream = onMessageOpenedAppStream,
-        _customGetInitialMessage = getInitialMessageFn;
+  }) : _customOnMessageStream = onMessageStream,
+       _customOnMessageOpenedAppStream = onMessageOpenedAppStream,
+       _customGetInitialMessage = getInitialMessageFn;
 
   /// Whether message listeners have been registered.
   bool get isInitialized => _isInitialized;
@@ -52,7 +52,8 @@ class FCMMessageHandlerService {
   bool get initialMessageHandled => _initialMessageHandled;
 
   /// Broadcast stream of incoming-call events.
-  Stream<IncomingCallEvent> get incomingCallStream => _incomingCallController.stream;
+  Stream<IncomingCallEvent> get incomingCallStream =>
+      _incomingCallController.stream;
 
   /// Broadcast stream of call cancellation IDs.
   Stream<String> get cancelCallStream => _cancelCallController.stream;
@@ -107,7 +108,9 @@ class FCMMessageHandlerService {
     _onMessageSubscription = onMessageStream.listen(
       _handleRemoteMessage,
       onError: (error, stackTrace) {
-        debugPrint('View360Call: FCM onMessage error: $error\n$stackTrace');
+        View360Logger.debug(
+          'View360Call: FCM onMessage error: $error\n$stackTrace',
+        );
       },
     );
 
@@ -117,7 +120,7 @@ class FCMMessageHandlerService {
     _onMessageOpenedAppSubscription = onMessageOpenedAppStream.listen(
       _handleRemoteMessage,
       onError: (error, stackTrace) {
-        debugPrint(
+        View360Logger.debug(
           'View360Call: FCM onMessageOpenedApp error: $error\n$stackTrace',
         );
       },
@@ -131,7 +134,8 @@ class FCMMessageHandlerService {
     if (_initialMessageHandled) return;
 
     try {
-      final getInitial = _customGetInitialMessage ??
+      final getInitial =
+          _customGetInitialMessage ??
           FirebaseMessaging.instance.getInitialMessage;
       final initialMessage = await getInitial();
 
@@ -148,7 +152,7 @@ class FCMMessageHandlerService {
         _handleRemoteMessage(initialMessage);
       }
     } catch (error, stackTrace) {
-      debugPrint(
+      View360Logger.debug(
         'View360Call: Error checking getInitialMessage: $error\n$stackTrace',
       );
     }
@@ -183,7 +187,7 @@ class FCMMessageHandlerService {
       CallNotificationService.showIncomingCall(event);
       _deliverEvent(event);
     } catch (error, stackTrace) {
-      debugPrint(
+      View360Logger.debug(
         'View360Call: Failed to parse incoming-call payload: $error\n$stackTrace',
       );
       if (!_incomingCallController.isClosed) {

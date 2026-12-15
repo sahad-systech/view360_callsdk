@@ -20,17 +20,15 @@ class CallParticipantToken {
   factory CallParticipantToken.fromJson(Map<String, dynamic> json) {
     return CallParticipantToken(
       participantName:
-          (json['participantName'] ?? json['participant_name'] ?? '').toString(),
+          (json['participantName'] ?? json['participant_name'] ?? '')
+              .toString(),
       token: (json['token'] ?? '').toString(),
     );
   }
 
   /// Converts this participant token to a JSON-compatible map.
   Map<String, dynamic> toJson() {
-    return {
-      'participantName': participantName,
-      'token': token,
-    };
+    return {'participantName': participantName, 'token': token};
   }
 
   @override

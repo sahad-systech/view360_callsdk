@@ -1,10 +1,11 @@
 import 'dart:convert';
-import 'dart:developer' as developer;
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/api_uri.dart';
+import '../core/view360_call_config.dart';
 import '../core/view360_call_exception.dart';
+import '../core/view360_logger.dart';
 import '../models/call_accept_response.dart';
 import '../models/call_end_response.dart';
 import '../models/call_initiation_response.dart';
@@ -12,6 +13,8 @@ import '../models/call_model_utils.dart';
 import '../models/call_status_response.dart';
 import 'livekit_service.dart';
 import 'user_storage.dart';
+
+typedef _AuthHeaders = ({Map<String, String> headers, bool fromLiveKitToken});
 
 /// Service responsible for call lifecycle HTTP APIs:
 /// - `POST /api/calls/initiate`
@@ -27,6 +30,7 @@ class CallService {
   LiveKitService? _internalLiveKitService;
   String? _baseUrl;
   String? _userId;
+  View360AuthTokenProvider? _authTokenProvider;
 
   CallService({
     http.Client? httpClient,
@@ -34,11 +38,13 @@ class CallService {
     UserStorage? userStorage,
     String? baseUrl,
     String? userId,
+    View360AuthTokenProvider? authTokenProvider,
   }) : _httpClient = httpClient,
        _liveKitService = liveKitService,
        _userStorage = userStorage,
        _baseUrl = baseUrl,
-       _userId = userId;
+       _userId = userId,
+       _authTokenProvider = authTokenProvider;
 
   /// The configured API base URL for call endpoints.
   String? get baseUrl => _baseUrl;
@@ -59,8 +65,13 @@ class CallService {
     );
   }
 
-  /// Updates the configured backend API base URL and/or user ID.
-  void setConfig({String? baseUrl, String? userId}) {
+  /// Updates the configured backend API base URL, user ID and/or auth provider.
+  void setConfig({
+    String? baseUrl,
+    String? userId,
+    View360AuthTokenProvider? authTokenProvider,
+  }) {
+    if (authTokenProvider != null) _authTokenProvider = authTokenProvider;
     if (baseUrl != null) {
       _baseUrl = baseUrl;
       _internalLiveKitService?.setConfig(baseUrl: baseUrl);
@@ -68,6 +79,11 @@ class CallService {
     if (userId != null && userId.trim().isNotEmpty) {
       _userId = userId.trim();
     }
+  }
+
+  /// Forgets the configured user ID (used on logout).
+  void clearUserId() {
+    _userId = null;
   }
 
   /// Initiates a call to [receiverId] via `POST /api/calls/initiate`.
@@ -110,7 +126,7 @@ class CallService {
     }
 
     try {
-      final headers = await _resolveInitiateAuthHeaders(
+      final auth = await _resolveInitiateAuthHeaders(
         explicitToken: bearerToken,
         explicitUserId: userId,
         baseUrl: effectiveBaseUrl,
@@ -123,12 +139,13 @@ class CallService {
       final uri = buildInitiateCallUri(effectiveBaseUrl);
       _logApiStatus(
         'initiate call',
-        'POST $uri | receiverId=$trimmedReceiverId | auth=${_describeAuthHeader(headers)}',
+        'POST $uri | receiverId=$trimmedReceiverId | auth=${_describeAuthHeader(auth.headers)}',
       );
-      final response = await _client.post(
+      final response = await _postWithAuthFallback(
         uri,
-        headers: headers,
-        body: jsonEncode({'receiverId': trimmedReceiverId}),
+        auth,
+        jsonEncode({'receiverId': trimmedReceiverId}),
+        'initiate call',
       );
 
       final jsonResponse = decodeJsonMap(response.body);
@@ -163,7 +180,6 @@ class CallService {
         error: e,
         stackTrace: stackTrace,
       );
-      debugPrint('View360 call initiation exception: $e\n$stackTrace');
       if (throwOnError) {
         if (e is View360CallException) rethrow;
         throw View360CallException('Error initiating call: $e', cause: e);
@@ -333,7 +349,7 @@ class CallService {
     }
 
     try {
-      final headers = await _resolveAuthHeaders(
+      final auth = await _resolveAuthHeaders(
         explicitBearerToken: bearerToken,
         explicitUserId: userId,
         actionName: actionName,
@@ -342,12 +358,13 @@ class CallService {
       final uri = _buildEndpointUri(effectiveBaseUrl, endpointPath);
       _logApiStatus(
         actionName,
-        'POST $uri | callId=$trimmedCallId | auth=${_describeAuthHeader(headers)}',
+        'POST $uri | callId=$trimmedCallId | auth=${_describeAuthHeader(auth.headers)}',
       );
-      final response = await _client.post(
+      final response = await _postWithAuthFallback(
         uri,
-        headers: headers,
-        body: jsonEncode({'callId': trimmedCallId}),
+        auth,
+        jsonEncode({'callId': trimmedCallId}),
+        actionName,
       );
 
       final jsonResponse = decodeJsonMap(response.body);
@@ -383,7 +400,6 @@ class CallService {
         error: e,
         stackTrace: stackTrace,
       );
-      debugPrint('View360 $actionName exception: $e\n$stackTrace');
       if (throwOnError) {
         if (e is View360CallException) rethrow;
         throw View360CallException('Error during $actionName: $e', cause: e);
@@ -410,7 +426,7 @@ class CallService {
     Object? error,
     StackTrace? stackTrace,
   }) {
-    developer.log(
+    View360Logger.log(
       '[$actionName] $details',
       name: 'View360Call.CallService',
       level: level,
@@ -419,7 +435,56 @@ class CallService {
     );
   }
 
-  Future<Map<String, String>> _resolveAuthHeaders({
+  /// Sends a POST and, if a LiveKit room token used as the API credential is
+  /// rejected with 401 (expired / not accepted), retries once with the stored
+  /// user ID (`x-user-id`).
+  Future<http.Response> _postWithAuthFallback(
+    Uri uri,
+    _AuthHeaders auth,
+    String body,
+    String actionName,
+  ) async {
+    final response = await _client.post(uri, headers: auth.headers, body: body);
+    if (response.statusCode != 401 || !auth.fromLiveKitToken) return response;
+
+    final storedUserId = await _resolveStoredUserId();
+    if (storedUserId == null || storedUserId.isEmpty) return response;
+
+    _logApiStatus(
+      actionName,
+      'LiveKit bearer token rejected (HTTP 401); retrying with x-user-id',
+      level: 900,
+    );
+    return _client.post(
+      uri,
+      headers: {'Content-Type': 'application/json', 'x-user-id': storedUserId},
+      body: body,
+    );
+  }
+
+  /// Resolves an application auth token from the configured provider, if any.
+  Future<String?> _resolveAppAuthToken() async {
+    final provider = _authTokenProvider;
+    if (provider == null) return null;
+    final token = (await provider())?.trim();
+    return (token != null && token.isNotEmpty) ? token : null;
+  }
+
+  /// Returns the cached LiveKit token if present and not expired.
+  String? _usableCachedLiveKitToken(LiveKitService? liveKit) {
+    final cached = liveKit?.cachedToken?.trim();
+    if (cached == null || cached.isEmpty) return null;
+    if (isJwtExpired(cached)) {
+      _logApiStatus('auth', 'Cached LiveKit token is expired; skipping it.');
+      return null;
+    }
+    return cached;
+  }
+
+  /// Auth resolution order for `/api/calls/{accept,reject,end,cancel}`:
+  /// explicit bearer token → explicit user ID → [View360AuthTokenProvider] →
+  /// unexpired cached LiveKit token → stored user ID.
+  Future<_AuthHeaders> _resolveAuthHeaders({
     String? explicitBearerToken,
     String? explicitUserId,
     required String actionName,
@@ -429,25 +494,31 @@ class CallService {
     final trimmedToken = explicitBearerToken?.trim();
     if (trimmedToken != null && trimmedToken.isNotEmpty) {
       headers['Authorization'] = 'Bearer $trimmedToken';
-      return headers;
+      return (headers: headers, fromLiveKitToken: false);
     }
 
     final trimmedUserId = explicitUserId?.trim();
     if (trimmedUserId != null && trimmedUserId.isNotEmpty) {
       headers['x-user-id'] = trimmedUserId;
-      return headers;
+      return (headers: headers, fromLiveKitToken: false);
     }
 
-    final cachedToken = _liveKitService?.cachedToken?.trim();
-    if (cachedToken != null && cachedToken.isNotEmpty) {
+    final appToken = await _resolveAppAuthToken();
+    if (appToken != null) {
+      headers['Authorization'] = 'Bearer $appToken';
+      return (headers: headers, fromLiveKitToken: false);
+    }
+
+    final cachedToken = _usableCachedLiveKitToken(_liveKitService);
+    if (cachedToken != null) {
       headers['Authorization'] = 'Bearer $cachedToken';
-      return headers;
+      return (headers: headers, fromLiveKitToken: true);
     }
 
     final storedUserId = await _resolveStoredUserId();
     if (storedUserId != null && storedUserId.isNotEmpty) {
       headers['x-user-id'] = storedUserId;
-      return headers;
+      return (headers: headers, fromLiveKitToken: false);
     }
 
     throw View360CallException(
@@ -455,7 +526,11 @@ class CallService {
     );
   }
 
-  Future<Map<String, String>> _resolveInitiateAuthHeaders({
+  /// Auth resolution order for `/api/calls/initiate`:
+  /// explicit bearer token → explicit user ID → [View360AuthTokenProvider] →
+  /// unexpired cached LiveKit token → freshly generated LiveKit token →
+  /// stored user ID.
+  Future<_AuthHeaders> _resolveInitiateAuthHeaders({
     required String? explicitToken,
     required String? explicitUserId,
     required String baseUrl,
@@ -469,20 +544,28 @@ class CallService {
     final trimmedExplicit = explicitToken?.trim();
     if (trimmedExplicit != null && trimmedExplicit.isNotEmpty) {
       headers['Authorization'] = 'Bearer $trimmedExplicit';
-      return headers;
+      return (headers: headers, fromLiveKitToken: false);
     }
 
     final trimmedUserId = explicitUserId?.trim();
     if (trimmedUserId != null && trimmedUserId.isNotEmpty) {
       headers['x-user-id'] = trimmedUserId;
-      return headers;
+      return (headers: headers, fromLiveKitToken: false);
+    }
+
+    final appToken = await _resolveAppAuthToken();
+    if (appToken != null) {
+      headers['Authorization'] = 'Bearer $appToken';
+      return (headers: headers, fromLiveKitToken: false);
     }
 
     final liveKit = _effectiveLiveKitService;
-    final cached = liveKit.cachedToken?.trim();
-    if (!forceRefreshToken && cached != null && cached.isNotEmpty) {
+    final cached = forceRefreshToken
+        ? null
+        : _usableCachedLiveKitToken(liveKit);
+    if (cached != null) {
       headers['Authorization'] = 'Bearer $cached';
-      return headers;
+      return (headers: headers, fromLiveKitToken: true);
     }
 
     final effectiveParticipant = participantName?.trim();
@@ -497,18 +580,43 @@ class CallService {
         baseUrl: baseUrl,
       );
       headers['Authorization'] = 'Bearer ${tokenResponse.token}';
-      return headers;
+      return (headers: headers, fromLiveKitToken: true);
     }
 
     final storedUserId = await _resolveStoredUserId();
     if (storedUserId != null && storedUserId.isNotEmpty) {
       headers['x-user-id'] = storedUserId;
-      return headers;
+      return (headers: headers, fromLiveKitToken: false);
     }
 
     throw const View360CallException(
       'Cannot initiate call: no LiveKit bearer token available and participantName is missing to generate one.',
     );
+  }
+
+  /// Whether [token] is a JWT whose `exp` claim is in the past (with [leeway]).
+  /// Non-JWT tokens or tokens without `exp` are treated as not expired.
+  static bool isJwtExpired(
+    String token, {
+    Duration leeway = const Duration(seconds: 30),
+  }) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return false;
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      if (payload is! Map) return false;
+      final exp = payload['exp'];
+      if (exp is! num) return false;
+      final expiry = DateTime.fromMillisecondsSinceEpoch(
+        exp.toInt() * 1000,
+        isUtc: true,
+      );
+      return DateTime.now().toUtc().add(leeway).isAfter(expiry);
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<String?> _resolveStoredUserId() async {
@@ -687,19 +795,8 @@ class CallService {
     );
   }
 
-  static Uri _buildEndpointUri(String baseUrl, String endpointPath) {
-    var base = baseUrl.trim();
-    while (base.endsWith('/')) {
-      base = base.substring(0, base.length - 1);
-    }
-    final normalizedPath = endpointPath.startsWith('/')
-        ? endpointPath
-        : '/$endpointPath';
-    if (base.endsWith('/api')) {
-      return Uri.parse('$base$normalizedPath');
-    }
-    return Uri.parse('$base/api$normalizedPath');
-  }
+  static Uri _buildEndpointUri(String baseUrl, String endpointPath) =>
+      buildApiUri(baseUrl, endpointPath);
 
   /// Constructs the full URI for the `/api/calls/initiate` endpoint.
   static Uri buildInitiateCallUri(String baseUrl) =>

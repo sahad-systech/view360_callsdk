@@ -1,10 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_callkit_incoming/entities/entities.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../core/view360_logger.dart';
 import '../models/call_action_event.dart';
 import '../models/incoming_call_event.dart';
 
@@ -15,7 +15,14 @@ typedef CallNotificationHandler = Future<void> Function(CallKitParams params);
 /// managing full-screen intent displays, and routing Accept/Reject actions.
 class CallNotificationService {
   static final Map<String, DateTime> _recentlyHandledCalls = {};
-  static const Duration _deduplicationWindow = Duration(seconds: 15);
+
+  /// Default ring duration (ms) of the native incoming-call UI.
+  static const int defaultRingDurationMs = 30000;
+
+  /// Must outlive the ring duration so a re-delivered push for a call that is
+  /// still ringing does not show a second incoming-call UI.
+  static const Duration _deduplicationWindow = Duration(seconds: 45);
+  static final Set<String> _acceptedFromNativeUi = <String>{};
   static final Map<String, DateTime> _suppressedDismissalCalls = {};
   static DateTime? _suppressedEndAllAt;
   static const Duration _dismissalSuppressionWindow = Duration(seconds: 3);
@@ -29,6 +36,76 @@ class CallNotificationService {
 
   /// Custom handler override (primarily for unit testing and headless isolates).
   static CallNotificationHandler? customShowHandler;
+
+  /// Override for `FlutterCallkitIncoming.activeCalls()` (unit testing).
+  static Future<dynamic> Function()? customActiveCallsProvider;
+
+  /// Whether the call with [callId] was answered from the native
+  /// incoming-call UI (CallKit on iOS, full-screen notification on Android).
+  static bool wasAcceptedFromNativeUi(String callId) =>
+      _acceptedFromNativeUi.contains(callId.trim());
+
+  /// Records that [callId] was answered from the native incoming-call UI.
+  static void markAcceptedFromNativeUi(String callId) {
+    final trimmed = callId.trim();
+    if (trimmed.isNotEmpty) _acceptedFromNativeUi.add(trimmed);
+  }
+
+  /// Tells the native call UI that the call answered from it is now connected.
+  ///
+  /// Use this instead of [endCall] after accepting: on iOS, ending the CallKit
+  /// call deactivates the audio session the LiveKit room is using.
+  static Future<void> markCallConnected(String callId) async {
+    try {
+      await FlutterCallkitIncoming.setCallConnected(callId);
+    } catch (e) {
+      View360Logger.debug(
+        'View360Call CallNotificationService: Failed to mark call $callId connected: $e',
+      );
+    }
+  }
+
+  /// Returns calls the user already accepted on the native UI that are still
+  /// active, for example when the app was launched from a terminated state by
+  /// tapping Accept before any Dart listener was attached.
+  static Future<List<CallActionEvent>> getAcceptedActiveCalls() async {
+    dynamic raw;
+    try {
+      raw =
+          await (customActiveCallsProvider ??
+              FlutterCallkitIncoming.activeCalls)();
+    } catch (e) {
+      View360Logger.debug(
+        'View360Call CallNotificationService: activeCalls() failed: $e',
+      );
+      return const [];
+    }
+    if (raw is! List) return const [];
+
+    final accepted = <CallActionEvent>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final body = Map<String, dynamic>.from(item);
+      final isAccepted = body['isAccepted'] == true || body['accepted'] == true;
+      if (!isAccepted) continue;
+      final extra = body['extra'] is Map
+          ? Map<String, dynamic>.from(body['extra'] as Map)
+          : <String, dynamic>{};
+      final callId = (body['id'] ?? extra['callId'])?.toString().trim() ?? '';
+      if (callId.isEmpty) continue;
+      markAcceptedFromNativeUi(callId);
+      accepted.add(
+        CallActionEvent(
+          callId: callId,
+          actionType: CallActionType.accept,
+          callerName: body['nameCaller']?.toString(),
+          extra: extra,
+          rawBody: body,
+        ),
+      );
+    }
+    return accepted;
+  }
 
   /// Checks if a call with [callId] was already handled recently.
   static bool isDuplicate(String callId) {
@@ -56,7 +133,7 @@ class CallNotificationService {
     IncomingCallEvent event, {
     String appName = 'View360Call',
     String? avatar,
-    int duration = 30000,
+    int duration = defaultRingDurationMs,
     bool isVideo = false,
   }) async {
     if (isDuplicate(event.callId)) {
@@ -120,7 +197,7 @@ class CallNotificationService {
       }
       return true;
     } catch (e, stackTrace) {
-      debugPrint(
+      View360Logger.debug(
         'View360Call CallNotificationService: Failed to display incoming call UI: $e\n$stackTrace',
       );
       return false;
@@ -136,11 +213,12 @@ class CallNotificationService {
     if (trimmed.isNotEmpty) {
       _cleanExpiredDismissalSuppressions();
       _suppressedDismissalCalls[trimmed] = DateTime.now();
+      _acceptedFromNativeUi.remove(trimmed);
     }
     try {
       await FlutterCallkitIncoming.endCall(callId);
     } catch (e) {
-      debugPrint(
+      View360Logger.debug(
         'View360Call CallNotificationService: Failed to end call $callId: $e',
       );
     }
@@ -149,10 +227,11 @@ class CallNotificationService {
   /// Dismisses all active call notifications.
   static Future<void> endAllCalls() async {
     _suppressedEndAllAt = DateTime.now();
+    _acceptedFromNativeUi.clear();
     try {
       await FlutterCallkitIncoming.endAllCalls();
     } catch (e) {
-      debugPrint(
+      View360Logger.debug(
         'View360Call CallNotificationService: Failed to end all calls: $e',
       );
     }
@@ -197,6 +276,11 @@ class CallNotificationService {
           if (_shouldSuppressAction(action)) {
             return;
           }
+          if (action.actionType == CallActionType.accept) {
+            markAcceptedFromNativeUi(action.callId);
+          } else if (action.actionType != CallActionType.custom) {
+            _acceptedFromNativeUi.remove(action.callId.trim());
+          }
           if (!_actionController.isClosed) {
             _actionController.add(action);
           }
@@ -206,7 +290,7 @@ class CallNotificationService {
         }
       });
     } catch (e) {
-      debugPrint(
+      View360Logger.debug(
         'View360Call CallNotificationService: onEvent listener setup error: $e',
       );
     }
@@ -273,7 +357,7 @@ class CallNotificationService {
 
       return notifStatus.isGranted;
     } catch (e) {
-      debugPrint(
+      View360Logger.debug(
         'View360Call CallNotificationService: Error requesting permissions: $e',
       );
       return false;
@@ -287,5 +371,6 @@ class CallNotificationService {
     _recentlyHandledCalls.clear();
     _suppressedDismissalCalls.clear();
     _suppressedEndAllAt = null;
+    _acceptedFromNativeUi.clear();
   }
 }

@@ -19,12 +19,14 @@ void main() {
               final args = Map<String, dynamic>.from(call.arguments as Map);
               final callId = args['id']?.toString() ?? '';
               eventSink?.success({
-                'event': 'com.hiennv.flutter_callkit_incoming.ACTION_CALL_DECLINE',
+                'event':
+                    'com.hiennv.flutter_callkit_incoming.ACTION_CALL_DECLINE',
                 'body': {'id': callId},
               });
             } else if (call.method == 'endAllCalls') {
               eventSink?.success({
-                'event': 'com.hiennv.flutter_callkit_incoming.ACTION_CALL_ENDED',
+                'event':
+                    'com.hiennv.flutter_callkit_incoming.ACTION_CALL_ENDED',
                 'body': {'id': 'call-any'},
               });
             }
@@ -90,9 +92,7 @@ void main() {
 
     test('endAllCalls suppresses synthetic decline and ended events', () async {
       final received = <CallActionEvent>[];
-      CallNotificationService.initializeActionListeners(
-        onAction: received.add,
-      );
+      CallNotificationService.initializeActionListeners(onAction: received.add);
 
       await CallNotificationService.endAllCalls();
       await Future<void>.delayed(Duration.zero);

@@ -25,6 +25,9 @@ A reusable Flutter SDK for handling audio/video calls with LiveKit, Firebase Clo
 ```xml
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Required by WebRTC for ICE; calls time out on Android without them -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -142,7 +145,13 @@ class _CallScreenState extends State<CallScreen> {
         roomName: 'demo',                // Automatically calls POST /token on init
         participantName: 'usera',
         deviceId: 'device_abc',
-        autoConnectOnAccept: true, // Automatically joins room when user accepts
+        // Accept on the native UI -> POST /api/calls/accept + join the room
+        // with the receiver token returned by the server.
+        autoConnectOnAccept: true,
+        // Decline on the native UI -> POST /api/calls/reject (default: true).
+        autoRejectOnDecline: true,
+        // Optional: your backend session token for /api/calls/* auth.
+        // authTokenProvider: () async => myAuth.currentAccessToken,
         // Optional: omit tokenProvider to use POST /token automatically, or override it:
         // tokenProvider: ({
         //   required String roomName,
@@ -160,8 +169,8 @@ class _CallScreenState extends State<CallScreen> {
     // 1. Listen for user accepting the incoming call
     call.onCallAccepted = (CallActionEvent action) {
       debugPrint('Call accepted: ${action.callId} for room: ${action.roomName}');
-      // If autoConnectOnAccept is false, connect manually:
-      // call.connect(roomName: action.roomName!, participantName: call.userId ?? 'Guest');
+      // If autoConnectOnAccept is false, accept + connect manually:
+      // call.acceptCallById(callId: action.callId, fallbackRoomName: action.roomName, connectToRoom: true);
     };
 
     // 2. Listen for user declining the call
@@ -174,7 +183,14 @@ class _CallScreenState extends State<CallScreen> {
       debugPrint('Call cancelled by caller: $callId');
     };
 
-    // 4. Initialize SDK (registers user, registers FCM token, generates LiveKit token)
+    // 4. React to room state (connected / reconnecting / remote hang-up)
+    call.controller.addListener(() {
+      final state = call.controller.state;
+      debugPrint('Call status: ${state.status}');
+    });
+
+    // 5. Initialize SDK (registers user, registers FCM token, generates LiveKit
+    // token, and replays a call accepted on the lock screen before launch).
     call.initialize();
   }
 
@@ -365,8 +381,14 @@ Initiate an outgoing call to a receiver and create a call room:
 #### Usage in Flutter:
 
 ```dart
-// Uses cached LiveKit token (or automatically fetches one via POST /token)
-final callResponse = await call.initiateCall(receiverId: '9587');
+// Auth: bearerToken > userId > config.authTokenProvider > cached (unexpired)
+// LiveKit token > newly generated LiveKit token. A LiveKit token rejected with
+// 401 is retried once with x-user-id.
+// connectToRoom: true also joins the returned room as the caller.
+final callResponse = await call.initiateCall(
+  receiverId: '9587',
+  connectToRoom: true,
+);
 
 if (callResponse.success && callResponse.data != null) {
   print('Call ID: ${callResponse.data!.callId}');
@@ -399,10 +421,26 @@ print('Status: ${rejectRes.data?.status}');
 final endRes = await call.endCall(callId: callId);
 print('Duration (s): ${endRes.data?.duration}');
 
-// Cancel an unanswered ringing call
+// Cancel an unanswered ringing call (also leaves the room if the caller joined it)
 final cancelRes = await call.cancelCall(callId);
 print('Status: ${cancelRes.data?.status}');
+
+// Log out: disconnects, clears the stored user ID and cached LiveKit token.
+await call.logout();
 ```
+
+Notes:
+- Accepting a call answered on the native UI marks the CallKit call as connected
+  instead of ending it, so the iOS audio session stays active. Calling
+  `acceptCall` twice for the same call (e.g. auto-accept and your own handler)
+  sends only one request.
+- Hanging up from the native call UI (e.g. the CallKit end button) calls
+  `POST /api/calls/end` and leaves the room.
+
+### Logging
+
+SDK logs (including tokens and user IDs) are written only in debug builds.
+Override with `View360Logger.enabled = true/false`.
 
 ---
 
@@ -452,3 +490,6 @@ When the caller hangs up before the receiver answers, send:
 ```
 
 The SDK will automatically dismiss the ringing notification.
+
+> `timestamp` in the incoming-call push is optional; if it is missing or
+> unparseable, the time the push was received is used.

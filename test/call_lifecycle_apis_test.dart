@@ -52,49 +52,52 @@ void main() {
       expect(response.toJson(), jsonMap);
     });
 
-    test('CallRejectResponse / CallCancelResponse parse JSON and serialize back', () {
-      const rejectJson = {
-        'success': true,
-        'message': 'Call rejected successfully',
-        'data': {
-          'callId': sampleCallId,
-          'status': 'rejected',
-          'endedAt': '2026-12-09T14:30:00.000Z',
-        },
-      };
+    test(
+      'CallRejectResponse / CallCancelResponse parse JSON and serialize back',
+      () {
+        const rejectJson = {
+          'success': true,
+          'message': 'Call rejected successfully',
+          'data': {
+            'callId': sampleCallId,
+            'status': 'rejected',
+            'endedAt': '2026-12-09T14:30:00.000Z',
+          },
+        };
 
-      final rejectResponse = CallRejectResponse.fromJson(
-        rejectJson,
-        statusCode: 200,
-      );
-      expect(rejectResponse.success, isTrue);
-      expect(rejectResponse.message, 'Call rejected successfully');
-      expect(rejectResponse.data?.callId, sampleCallId);
-      expect(rejectResponse.data?.status, 'rejected');
-      expect(
-        rejectResponse.data?.endedAt?.toUtc().toIso8601String(),
-        '2026-12-09T14:30:00.000Z',
-      );
-      expect(rejectResponse.toJson(), rejectJson);
+        final rejectResponse = CallRejectResponse.fromJson(
+          rejectJson,
+          statusCode: 200,
+        );
+        expect(rejectResponse.success, isTrue);
+        expect(rejectResponse.message, 'Call rejected successfully');
+        expect(rejectResponse.data?.callId, sampleCallId);
+        expect(rejectResponse.data?.status, 'rejected');
+        expect(
+          rejectResponse.data?.endedAt?.toUtc().toIso8601String(),
+          '2026-12-09T14:30:00.000Z',
+        );
+        expect(rejectResponse.toJson(), rejectJson);
 
-      const cancelJson = {
-        'success': true,
-        'message': 'Call cancelled successfully',
-        'data': {
-          'callId': sampleCallId,
-          'status': 'cancelled',
-          'endedAt': '2026-12-09T14:30:00.000Z',
-        },
-      };
+        const cancelJson = {
+          'success': true,
+          'message': 'Call cancelled successfully',
+          'data': {
+            'callId': sampleCallId,
+            'status': 'cancelled',
+            'endedAt': '2026-12-09T14:30:00.000Z',
+          },
+        };
 
-      final cancelResponse = CallCancelResponse.fromJson(
-        cancelJson,
-        statusCode: 200,
-      );
-      expect(cancelResponse.success, isTrue);
-      expect(cancelResponse.data?.status, 'cancelled');
-      expect(cancelResponse.toJson(), cancelJson);
-    });
+        final cancelResponse = CallCancelResponse.fromJson(
+          cancelJson,
+          statusCode: 200,
+        );
+        expect(cancelResponse.success, isTrue);
+        expect(cancelResponse.data?.status, 'cancelled');
+        expect(cancelResponse.toJson(), cancelJson);
+      },
+    );
 
     test('CallEndResponse parses JSON with integer and null duration', () {
       const jsonMap = {
@@ -180,47 +183,56 @@ void main() {
   });
 
   group('CallService acceptCall, rejectCall, endCall, cancelCall', () {
-    test('acceptCall POSTs callId with Bearer token and parses LiveKit tokens', () async {
-      late http.Request captured;
-      final mockClient = MockClient((request) async {
-        captured = request;
-        return http.Response(
-          jsonEncode({
-            'success': true,
-            'message': 'Call accepted successfully',
-            'data': {
-              'callId': sampleCallId,
-              'roomName': 'call-$sampleCallId',
-              'serverUrl': 'wss://your-livekit-server',
-              'caller': {'participantName': 'caller-1', 'token': 'jwt-caller'},
-              'receiver': {
-                'participantName': 'receiver-2',
-                'token': 'jwt-receiver',
+    test(
+      'acceptCall POSTs callId with Bearer token and parses LiveKit tokens',
+      () async {
+        late http.Request captured;
+        final mockClient = MockClient((request) async {
+          captured = request;
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'message': 'Call accepted successfully',
+              'data': {
+                'callId': sampleCallId,
+                'roomName': 'call-$sampleCallId',
+                'serverUrl': 'wss://your-livekit-server',
+                'caller': {
+                  'participantName': 'caller-1',
+                  'token': 'jwt-caller',
+                },
+                'receiver': {
+                  'participantName': 'receiver-2',
+                  'token': 'jwt-receiver',
+                },
+                'status': 'accepted',
               },
-              'status': 'accepted',
-            },
-          }),
-          200,
+            }),
+            200,
+          );
+        });
+
+        final service = CallService(httpClient: mockClient, baseUrl: baseUrl);
+        final response = await service.acceptCall(
+          callId: sampleCallId,
+          bearerToken: 'receiver-jwt',
         );
-      });
 
-      final service = CallService(httpClient: mockClient, baseUrl: baseUrl);
-      final response = await service.acceptCall(
-        callId: sampleCallId,
-        bearerToken: 'receiver-jwt',
-      );
+        expect(captured.method, 'POST');
+        expect(captured.url.toString(), '$baseUrl/api/calls/accept');
+        expect(
+          captured.headers['Content-Type'],
+          startsWith('application/json'),
+        );
+        expect(captured.headers['Authorization'], 'Bearer receiver-jwt');
+        expect(jsonDecode(captured.body), {'callId': sampleCallId});
 
-      expect(captured.method, 'POST');
-      expect(captured.url.toString(), '$baseUrl/api/calls/accept');
-      expect(captured.headers['Content-Type'], startsWith('application/json'));
-      expect(captured.headers['Authorization'], 'Bearer receiver-jwt');
-      expect(jsonDecode(captured.body), {'callId': sampleCallId});
-
-      expect(response.success, isTrue);
-      expect(response.data?.serverUrl, 'wss://your-livekit-server');
-      expect(response.data?.receiver?.token, 'jwt-receiver');
-      expect(response.data?.status, 'accepted');
-    });
+        expect(response.success, isTrue);
+        expect(response.data?.serverUrl, 'wss://your-livekit-server');
+        expect(response.data?.receiver?.token, 'jwt-receiver');
+        expect(response.data?.status, 'accepted');
+      },
+    );
 
     test('rejectCall sends x-user-id when userId is provided', () async {
       late http.Request captured;
@@ -256,48 +268,51 @@ void main() {
       expect(response.data?.status, 'rejected');
     });
 
-    test('endCall uses stored UserStorage userId when no token is passed', () async {
-      final storage = UserStorage();
-      await storage.saveUserId('stored-user-123');
+    test(
+      'endCall uses stored UserStorage userId when no token is passed',
+      () async {
+        final storage = UserStorage();
+        await storage.saveUserId('stored-user-123');
 
-      late http.Request captured;
-      final mockClient = MockClient((request) async {
-        captured = request;
-        return http.Response(
-          jsonEncode({
-            'success': true,
-            'message': 'Call ended successfully',
-            'data': {
-              'callId': sampleCallId,
-              'callerId': 'stored-user-123',
-              'receiverId': 'receiver-2',
-              'roomName': 'call-$sampleCallId',
-              'status': 'ended',
-              'createdAt': '2026-12-09T14:29:00.000Z',
-              'startedAt': '2026-12-09T14:29:10.000Z',
-              'endedAt': '2026-12-09T14:30:10.000Z',
-              'duration': 60,
-            },
-          }),
-          200,
+        late http.Request captured;
+        final mockClient = MockClient((request) async {
+          captured = request;
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'message': 'Call ended successfully',
+              'data': {
+                'callId': sampleCallId,
+                'callerId': 'stored-user-123',
+                'receiverId': 'receiver-2',
+                'roomName': 'call-$sampleCallId',
+                'status': 'ended',
+                'createdAt': '2026-12-09T14:29:00.000Z',
+                'startedAt': '2026-12-09T14:29:10.000Z',
+                'endedAt': '2026-12-09T14:30:10.000Z',
+                'duration': 60,
+              },
+            }),
+            200,
+          );
+        });
+
+        final service = CallService(
+          httpClient: mockClient,
+          userStorage: storage,
+          baseUrl: baseUrl,
         );
-      });
+        final response = await service.endCall(callId: sampleCallId);
 
-      final service = CallService(
-        httpClient: mockClient,
-        userStorage: storage,
-        baseUrl: baseUrl,
-      );
-      final response = await service.endCall(callId: sampleCallId);
+        expect(captured.url.toString(), '$baseUrl/api/calls/end');
+        expect(captured.headers['x-user-id'], 'stored-user-123');
+        expect(jsonDecode(captured.body), {'callId': sampleCallId});
 
-      expect(captured.url.toString(), '$baseUrl/api/calls/end');
-      expect(captured.headers['x-user-id'], 'stored-user-123');
-      expect(jsonDecode(captured.body), {'callId': sampleCallId});
-
-      expect(response.success, isTrue);
-      expect(response.data?.duration, 60);
-      expect(response.data?.status, 'ended');
-    });
+        expect(response.success, isTrue);
+        expect(response.data?.duration, 60);
+        expect(response.data?.status, 'ended');
+      },
+    );
 
     test('cancelCall reuses cached LiveKit token when available', () async {
       final captured = <http.Request>[];
@@ -351,81 +366,84 @@ void main() {
       expect(response.data?.status, 'cancelled');
     });
 
-    test('returns error response or throws View360CallException with statusCode on 4xx/5xx', () async {
-      final mockClient = MockClient((request) async {
-        if (request.url.path.endsWith('/accept')) {
-          return http.Response(
-            jsonEncode({'success': false, 'message': 'Call has expired'}),
-            400,
-          );
-        }
-        if (request.url.path.endsWith('/reject')) {
+    test(
+      'returns error response or throws View360CallException with statusCode on 4xx/5xx',
+      () async {
+        final mockClient = MockClient((request) async {
+          if (request.url.path.endsWith('/accept')) {
+            return http.Response(
+              jsonEncode({'success': false, 'message': 'Call has expired'}),
+              400,
+            );
+          }
+          if (request.url.path.endsWith('/reject')) {
+            return http.Response(
+              jsonEncode({
+                'success': false,
+                'message': 'Caller cannot reject their own call',
+              }),
+              403,
+            );
+          }
+          if (request.url.path.endsWith('/end')) {
+            return http.Response(
+              jsonEncode({'success': false, 'message': 'Call not found'}),
+              404,
+            );
+          }
           return http.Response(
             jsonEncode({
               'success': false,
-              'message': 'Caller cannot reject their own call',
+              'message': 'Call is no longer available to cancel',
             }),
-            403,
+            409,
           );
-        }
-        if (request.url.path.endsWith('/end')) {
-          return http.Response(
-            jsonEncode({'success': false, 'message': 'Call not found'}),
-            404,
-          );
-        }
-        return http.Response(
-          jsonEncode({
-            'success': false,
-            'message': 'Call is no longer available to cancel',
-          }),
-          409,
+        });
+
+        final service = CallService(httpClient: mockClient, baseUrl: baseUrl);
+
+        final acceptErr = await service.acceptCall(
+          callId: sampleCallId,
+          userId: 'receiver-2',
         );
-      });
+        expect(acceptErr.success, isFalse);
+        expect(acceptErr.statusCode, 400);
+        expect(acceptErr.message, 'Call has expired');
 
-      final service = CallService(httpClient: mockClient, baseUrl: baseUrl);
+        await expectLater(
+          () => service.rejectCall(
+            callId: sampleCallId,
+            userId: 'caller-1',
+            throwOnError: true,
+          ),
+          throwsA(
+            isA<View360CallException>()
+                .having((e) => e.statusCode, 'statusCode', 403)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Caller cannot reject their own call',
+                ),
+          ),
+        );
 
-      final acceptErr = await service.acceptCall(
-        callId: sampleCallId,
-        userId: 'receiver-2',
-      );
-      expect(acceptErr.success, isFalse);
-      expect(acceptErr.statusCode, 400);
-      expect(acceptErr.message, 'Call has expired');
-
-      await expectLater(
-        () => service.rejectCall(
+        final endErr = await service.endCall(
           callId: sampleCallId,
           userId: 'caller-1',
-          throwOnError: true,
-        ),
-        throwsA(
-          isA<View360CallException>()
-              .having((e) => e.statusCode, 'statusCode', 403)
-              .having(
-                (e) => e.message,
-                'message',
-                'Caller cannot reject their own call',
-              ),
-        ),
-      );
+        );
+        expect(endErr.success, isFalse);
+        expect(endErr.statusCode, 404);
+        expect(endErr.message, 'Call not found');
 
-      final endErr = await service.endCall(
-        callId: sampleCallId,
-        userId: 'caller-1',
-      );
-      expect(endErr.success, isFalse);
-      expect(endErr.statusCode, 404);
-      expect(endErr.message, 'Call not found');
-
-      final cancelErr = await service.cancelCall(
-        callId: sampleCallId,
-        userId: 'caller-1',
-      );
-      expect(cancelErr.success, isFalse);
-      expect(cancelErr.statusCode, 409);
-      expect(cancelErr.message, 'Call is no longer available to cancel');
-    });
+        final cancelErr = await service.cancelCall(
+          callId: sampleCallId,
+          userId: 'caller-1',
+        );
+        expect(cancelErr.success, isFalse);
+        expect(cancelErr.statusCode, 409);
+        expect(cancelErr.message, 'Call is no longer available to cancel');
+      },
+    );
 
     test('validates callId, baseUrl, and auth credentials', () async {
       final service = CallService(baseUrl: baseUrl);
@@ -439,7 +457,10 @@ void main() {
 
       final missingAuth = await service.cancelCall(callId: sampleCallId);
       expect(missingAuth.success, isFalse);
-      expect(missingAuth.message, contains('missing authentication credentials'));
+      expect(
+        missingAuth.message,
+        contains('missing authentication credentials'),
+      );
 
       final noBaseUrlService = CallService();
       final missingBaseUrl = await noBaseUrlService.endCall(
@@ -452,111 +473,114 @@ void main() {
   });
 
   group('View360Call lifecycle API integration', () {
-    test('delegates acceptCallById, rejectCallById, endCall, and cancelCall with userId', () async {
-      final requests = <http.Request>[];
-      final mockClient = MockClient((request) async {
-        requests.add(request);
-        if (request.url.path.endsWith('/accept')) {
+    test(
+      'delegates acceptCallById, rejectCallById, endCall, and cancelCall with userId',
+      () async {
+        final requests = <http.Request>[];
+        final mockClient = MockClient((request) async {
+          requests.add(request);
+          if (request.url.path.endsWith('/accept')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'message': 'Call accepted successfully',
+                'data': {
+                  'callId': sampleCallId,
+                  'roomName': 'call-$sampleCallId',
+                  'serverUrl': 'wss://your-livekit-server',
+                  'caller': {'participantName': 'caller-1', 'token': 'tok-c'},
+                  'receiver': {'participantName': 'user-99', 'token': 'tok-r'},
+                  'status': 'accepted',
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/reject')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'message': 'Call rejected successfully',
+                'data': {
+                  'callId': sampleCallId,
+                  'status': 'rejected',
+                  'endedAt': '2026-12-09T14:30:00.000Z',
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/end')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'message': 'Call ended successfully',
+                'data': {
+                  'callId': sampleCallId,
+                  'callerId': 'caller-1',
+                  'receiverId': 'user-99',
+                  'roomName': 'call-$sampleCallId',
+                  'status': 'ended',
+                  'createdAt': '2026-12-09T14:29:00.000Z',
+                  'startedAt': '2026-12-09T14:29:10.000Z',
+                  'endedAt': '2026-12-09T14:30:10.000Z',
+                  'duration': 60,
+                },
+              }),
+              200,
+            );
+          }
           return http.Response(
             jsonEncode({
               'success': true,
-              'message': 'Call accepted successfully',
+              'message': 'Call cancelled successfully',
               'data': {
                 'callId': sampleCallId,
-                'roomName': 'call-$sampleCallId',
-                'serverUrl': 'wss://your-livekit-server',
-                'caller': {'participantName': 'caller-1', 'token': 'tok-c'},
-                'receiver': {'participantName': 'user-99', 'token': 'tok-r'},
-                'status': 'accepted',
-              },
-            }),
-            200,
-          );
-        }
-        if (request.url.path.endsWith('/reject')) {
-          return http.Response(
-            jsonEncode({
-              'success': true,
-              'message': 'Call rejected successfully',
-              'data': {
-                'callId': sampleCallId,
-                'status': 'rejected',
+                'status': 'cancelled',
                 'endedAt': '2026-12-09T14:30:00.000Z',
               },
             }),
             200,
           );
-        }
-        if (request.url.path.endsWith('/end')) {
-          return http.Response(
-            jsonEncode({
-              'success': true,
-              'message': 'Call ended successfully',
-              'data': {
-                'callId': sampleCallId,
-                'callerId': 'caller-1',
-                'receiverId': 'user-99',
-                'roomName': 'call-$sampleCallId',
-                'status': 'ended',
-                'createdAt': '2026-12-09T14:29:00.000Z',
-                'startedAt': '2026-12-09T14:29:10.000Z',
-                'endedAt': '2026-12-09T14:30:10.000Z',
-                'duration': 60,
-              },
-            }),
-            200,
-          );
-        }
-        return http.Response(
-          jsonEncode({
-            'success': true,
-            'message': 'Call cancelled successfully',
-            'data': {
-              'callId': sampleCallId,
-              'status': 'cancelled',
-              'endedAt': '2026-12-09T14:30:00.000Z',
-            },
-          }),
-          200,
+        });
+
+        final call = View360Call(
+          config: const View360CallConfig(
+            apiBaseUrl: baseUrl,
+            userId: 'user-99',
+          ),
+          callService: CallService(httpClient: mockClient, baseUrl: baseUrl),
         );
-      });
 
-      final call = View360Call(
-        config: const View360CallConfig(
-          apiBaseUrl: baseUrl,
-          userId: 'user-99',
-        ),
-        callService: CallService(httpClient: mockClient, baseUrl: baseUrl),
-      );
+        final accepted = await call.acceptCallById(
+          callId: sampleCallId,
+          dismissNotification: false,
+        );
+        final rejected = await call.rejectCallById(
+          callId: sampleCallId,
+          dismissNotification: false,
+        );
+        final ended = await call.endCall(
+          callId: sampleCallId,
+          dismissNotification: false,
+        );
+        final cancelled = await call.cancelCall(
+          sampleCallId,
+          dismissNotification: false,
+        );
 
-      final accepted = await call.acceptCallById(
-        callId: sampleCallId,
-        dismissNotification: false,
-      );
-      final rejected = await call.rejectCallById(
-        callId: sampleCallId,
-        dismissNotification: false,
-      );
-      final ended = await call.endCall(
-        callId: sampleCallId,
-        dismissNotification: false,
-      );
-      final cancelled = await call.cancelCall(
-        sampleCallId,
-        dismissNotification: false,
-      );
+        expect(requests, hasLength(4));
+        for (final req in requests) {
+          expect(req.headers['x-user-id'], 'user-99');
+          expect(jsonDecode(req.body), {'callId': sampleCallId});
+        }
 
-      expect(requests, hasLength(4));
-      for (final req in requests) {
-        expect(req.headers['x-user-id'], 'user-99');
-        expect(jsonDecode(req.body), {'callId': sampleCallId});
-      }
-
-      expect(accepted.data?.status, 'accepted');
-      expect(accepted.data?.receiver?.token, 'tok-r');
-      expect(rejected.data?.status, 'rejected');
-      expect(ended.data?.duration, 60);
-      expect(cancelled.data?.status, 'cancelled');
-    });
+        expect(accepted.data?.status, 'accepted');
+        expect(accepted.data?.receiver?.token, 'tok-r');
+        expect(rejected.data?.status, 'rejected');
+        expect(ended.data?.duration, 60);
+        expect(cancelled.data?.status, 'cancelled');
+      },
+    );
   });
 }

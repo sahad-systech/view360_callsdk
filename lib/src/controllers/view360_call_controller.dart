@@ -1,20 +1,52 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../core/view360_call_config.dart';
 import '../core/view360_call_exception.dart';
 import '../core/view360_call_state.dart';
+import '../core/view360_logger.dart';
 import '../services/livekit_service.dart';
 
 class View360CallController extends ChangeNotifier {
   final View360CallConfig config;
   final LiveKitService _liveKitService;
+  StreamSubscription<LiveKitConnectionEvent>? _connectionSubscription;
+  bool _disposed = false;
 
   View360CallState _state = const View360CallState();
 
   View360CallState get state => _state;
 
   View360CallController({required this.config, LiveKitService? liveKitService})
-    : _liveKitService = liveKitService ?? LiveKitService();
+    : _liveKitService = liveKitService ?? LiveKitService() {
+    _connectionSubscription = _liveKitService.connectionEvents.listen(
+      _onConnectionEvent,
+    );
+  }
+
+  void _onConnectionEvent(LiveKitConnectionEvent event) {
+    switch (event) {
+      case LiveKitConnectionEvent.reconnecting:
+        if (_state.status == View360CallStatus.connected) {
+          _updateState(_copyState(status: View360CallStatus.reconnecting));
+        }
+        break;
+      case LiveKitConnectionEvent.reconnected:
+        if (_state.status == View360CallStatus.reconnecting) {
+          _updateState(_copyState(status: View360CallStatus.connected));
+        }
+        break;
+      case LiveKitConnectionEvent.disconnected:
+        // Remote hang-up, room closed by the server or unrecoverable network
+        // loss: the room is gone, so reset to idle so a new call can connect.
+        if (_state.status != View360CallStatus.disconnected &&
+            _state.status != View360CallStatus.disconnecting) {
+          _updateState(const View360CallState());
+        }
+        break;
+    }
+  }
 
   Future<void> connect({
     required String roomName,
@@ -22,8 +54,10 @@ class View360CallController extends ChangeNotifier {
     String? serverUrl,
     String? token,
   }) async {
-    if (_state.status == View360CallStatus.connecting ||
-        _state.status == View360CallStatus.connected) {
+    if (_state.status == View360CallStatus.connecting) return;
+    if ((_state.status == View360CallStatus.connected ||
+            _state.status == View360CallStatus.reconnecting) &&
+        _liveKitService.room != null) {
       return;
     }
 
@@ -55,7 +89,10 @@ class View360CallController extends ChangeNotifier {
           effectiveServerUrl = _liveKitService.cachedServerUrl ?? '';
         }
       } else {
+        // Prefer the base URL configured on the service (set by
+        // View360Call.initialize(baseUrl: ...)) over values derived from config.
         final effectiveBaseUrl =
+            _liveKitService.baseUrl ??
             config.apiBaseUrl ??
             LiveKitService.deriveHttpBaseUrl(config.serverUrl);
         final tokenResponse = await _liveKitService.genLiveKitToken(
@@ -89,7 +126,7 @@ class View360CallController extends ChangeNotifier {
         ),
       );
     } catch (error, stackTrace) {
-      debugPrint('LiveKit connection failed: $error\n$stackTrace');
+      View360Logger.debug('LiveKit connection failed: $error\n$stackTrace');
 
       _updateState(
         View360CallState(
@@ -105,42 +142,17 @@ class View360CallController extends ChangeNotifier {
 
   Future<void> mute() async {
     await _liveKitService.mute();
-
-    _updateState(
-      View360CallState(
-        status: _state.status,
-        roomName: _state.roomName,
-        isMuted: true,
-        isSpeakerOn: _state.isSpeakerOn,
-      ),
-    );
+    _updateState(_copyState(isMuted: true));
   }
 
   Future<void> unmute() async {
     await _liveKitService.unmute();
-
-    _updateState(
-      View360CallState(
-        status: _state.status,
-        roomName: _state.roomName,
-        isMuted: false,
-        isSpeakerOn: _state.isSpeakerOn,
-      ),
-    );
+    _updateState(_copyState(isMuted: false));
   }
 
   Future<void> setSpeakerOn(bool enabled) async {
     await _liveKitService.setSpeakerOn(enabled);
-
-    _updateState(
-      View360CallState(
-        status: _state.status,
-        roomName: _state.roomName,
-        isMuted: _state.isMuted,
-        isSpeakerOn: enabled,
-        error: _state.error,
-      ),
-    );
+    _updateState(_copyState(isSpeakerOn: enabled));
   }
 
   Future<void> toggleSpeaker() async {
@@ -149,7 +161,10 @@ class View360CallController extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
-    if (_state.status == View360CallStatus.disconnected) return;
+    if (_state.status == View360CallStatus.disconnected &&
+        _liveKitService.room == null) {
+      return;
+    }
 
     _updateState(
       View360CallState(
@@ -174,13 +189,30 @@ class View360CallController extends ChangeNotifier {
     }
   }
 
+  View360CallState _copyState({
+    View360CallStatus? status,
+    bool? isMuted,
+    bool? isSpeakerOn,
+  }) {
+    return View360CallState(
+      status: status ?? _state.status,
+      roomName: _state.roomName,
+      isMuted: isMuted ?? _state.isMuted,
+      isSpeakerOn: isSpeakerOn ?? _state.isSpeakerOn,
+      error: _state.error,
+    );
+  }
+
   void _updateState(View360CallState newState) {
     _state = newState;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _connectionSubscription?.cancel();
+    _connectionSubscription = null;
     _liveKitService.disconnect();
     super.dispose();
   }

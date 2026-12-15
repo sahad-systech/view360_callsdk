@@ -2,6 +2,7 @@ export 'src/controllers/view360_call_controller.dart';
 export 'src/core/view360_call_config.dart';
 export 'src/core/view360_call_exception.dart';
 export 'src/core/view360_call_state.dart';
+export 'src/core/view360_logger.dart';
 export 'src/models/call_accept_response.dart';
 export 'src/models/call_action_event.dart';
 export 'src/models/call_end_response.dart';

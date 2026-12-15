@@ -1,9 +1,10 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/api_uri.dart';
 import '../core/view360_call_exception.dart';
+import '../core/view360_logger.dart';
 import '../models/user_registration_response.dart';
 import 'user_storage.dart';
 
@@ -136,7 +137,9 @@ class UserService {
         return parsedResponse;
       }
     } catch (e, stackTrace) {
-      debugPrint('View360 user registration exception: $e\n$stackTrace');
+      View360Logger.debug(
+        'View360 user registration exception: $e\n$stackTrace',
+      );
       if (throwOnError) {
         if (e is View360CallException) rethrow;
         throw View360CallException('Error registering user: $e', cause: e);
@@ -198,14 +201,6 @@ class UserService {
   }
 
   /// Constructs the full URI for the `/api/users/register` endpoint.
-  static Uri buildUserRegistrationUri(String baseUrl) {
-    var base = baseUrl.trim();
-    while (base.endsWith('/')) {
-      base = base.substring(0, base.length - 1);
-    }
-    if (base.endsWith('/api')) {
-      return Uri.parse('$base/users/register');
-    }
-    return Uri.parse('$base/api/users/register');
-  }
+  static Uri buildUserRegistrationUri(String baseUrl) =>
+      buildApiUri(baseUrl, '/users/register');
 }

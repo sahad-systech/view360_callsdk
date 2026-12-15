@@ -31,8 +31,7 @@ class LiveKitTokenResponse {
     Map<String, dynamic> json, {
     int? statusCode,
   }) {
-    final source =
-        json['token'] == null && json['data'] is Map<String, dynamic>
+    final source = json['token'] == null && json['data'] is Map<String, dynamic>
         ? json['data'] as Map<String, dynamic>
         : json;
 

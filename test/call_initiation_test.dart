@@ -109,7 +109,10 @@ void main() {
         );
 
         expect(capturedRequests, hasLength(2));
-        expect(capturedRequests[0].url.toString(), 'https://51.170.91.54/token');
+        expect(
+          capturedRequests[0].url.toString(),
+          'https://51.170.91.54/token',
+        );
         expect(
           capturedRequests[1].url.toString(),
           'https://51.170.91.54/api/calls/initiate',
@@ -195,27 +198,30 @@ void main() {
       expect(response.data?.receiverId, '9587');
     });
 
-    test('throws View360CallException on error when throwOnError is true', () async {
-      final mockClient = MockClient((_) async {
-        return http.Response(
-          jsonEncode({'success': false, 'message': 'Unauthorized'}),
-          401,
+    test(
+      'throws View360CallException on error when throwOnError is true',
+      () async {
+        final mockClient = MockClient((_) async {
+          return http.Response(
+            jsonEncode({'success': false, 'message': 'Unauthorized'}),
+            401,
+          );
+        });
+
+        final callService = CallService(
+          httpClient: mockClient,
+          baseUrl: 'https://51.170.91.54',
         );
-      });
 
-      final callService = CallService(
-        httpClient: mockClient,
-        baseUrl: 'https://51.170.91.54',
-      );
-
-      await expectLater(
-        () => callService.initiateCall(
-          receiverId: '9587',
-          bearerToken: 'bad_token',
-          throwOnError: true,
-        ),
-        throwsA(isA<View360CallException>()),
-      );
-    });
+        await expectLater(
+          () => callService.initiateCall(
+            receiverId: '9587',
+            bearerToken: 'bad_token',
+            throwOnError: true,
+          ),
+          throwsA(isA<View360CallException>()),
+        );
+      },
+    );
   });
 }

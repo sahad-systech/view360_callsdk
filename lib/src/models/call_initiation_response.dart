@@ -37,8 +37,8 @@ class CallInitiationResponse {
 
     return CallInitiationResponse(
       success: json['success'] == true,
-      message:
-          (json['message'] ?? json['msg'] ?? json['error'] ?? '').toString(),
+      message: (json['message'] ?? json['msg'] ?? json['error'] ?? '')
+          .toString(),
       data: parsedData,
       statusCode: statusCode,
     );

@@ -4,6 +4,12 @@ typedef View360TokenProvider =
       required String participantName,
     });
 
+/// Provides an application-level API credential (e.g. your backend's session
+/// JWT) sent as `Authorization: Bearer <token>` to `/api/calls/*`.
+///
+/// Return `null` to fall back to the SDK's default credentials.
+typedef View360AuthTokenProvider = Future<String?> Function();
+
 /// Configuration for the View360Call SDK.
 class View360CallConfig {
   /// The LiveKit server URL (e.g. `wss://livekit.example.com`).
@@ -50,9 +56,18 @@ class View360CallConfig {
   /// If not specified, the SDK automatically detects the current platform.
   final String? deviceType;
 
-  /// Whether the SDK automatically initiates LiveKit connection when the user accepts
-  /// the incoming-call notification. Defaults to false.
+  /// Whether accepting on the native incoming-call UI automatically calls
+  /// `POST /api/calls/accept` and connects to the LiveKit room with the
+  /// receiver token returned by the server. Defaults to false.
   final bool autoConnectOnAccept;
+
+  /// Whether declining on the native incoming-call UI automatically calls
+  /// `POST /api/calls/reject` so the caller stops ringing. Defaults to true.
+  final bool autoRejectOnDecline;
+
+  /// Optional provider of an application API token used to authenticate
+  /// `/api/calls/*`. Takes priority over the cached LiveKit room token.
+  final View360AuthTokenProvider? authTokenProvider;
 
   const View360CallConfig({
     this.serverUrl = '',
@@ -69,6 +84,8 @@ class View360CallConfig {
     this.deviceId,
     this.deviceType,
     this.autoConnectOnAccept = false,
+    this.autoRejectOnDecline = true,
+    this.authTokenProvider,
   }) : userName = userName ?? name,
        userEmail = userEmail ?? email;
 }

@@ -1,13 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 /// The type of action triggered on an incoming-call notification.
-enum CallActionType {
-  accept,
-  decline,
-  timeout,
-  ended,
-  custom,
-}
+enum CallActionType { accept, decline, timeout, ended, custom }
 
 /// Represents an event triggered by user interaction with the incoming-call UI.
 @immutable

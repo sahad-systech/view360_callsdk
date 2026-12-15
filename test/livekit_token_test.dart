@@ -70,10 +70,7 @@ void main() {
       );
 
       expect(capturedRequest.method, 'POST');
-      expect(
-        capturedRequest.url.toString(),
-        'https://51.170.91.54/token',
-      );
+      expect(capturedRequest.url.toString(), 'https://51.170.91.54/token');
       expect(
         capturedRequest.headers['Content-Type'],
         contains('application/json'),
@@ -101,10 +98,8 @@ void main() {
       );
 
       await expectLater(
-        () => service.genLiveKitToken(
-          roomName: 'demo',
-          participantName: 'usera',
-        ),
+        () =>
+            service.genLiveKitToken(roomName: 'demo', participantName: 'usera'),
         throwsA(isA<View360CallException>()),
       );
     });

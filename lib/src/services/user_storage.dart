@@ -1,5 +1,6 @@
-import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/view360_logger.dart';
 
 /// Storage helper to persist and retrieve the registered user ID
 /// using [SharedPreferences] with in-memory caching.
@@ -21,7 +22,7 @@ class UserStorage {
     try {
       return await SharedPreferences.getInstance();
     } catch (e) {
-      debugPrint(
+      View360Logger.debug(
         'View360Call UserStorage: SharedPreferences unavailable ($e). Fallback to in-memory.',
       );
       return null;
@@ -37,7 +38,7 @@ class UserStorage {
         await prefs.setString(keyUserId, userId);
       }
     } catch (e) {
-      debugPrint('View360Call UserStorage error saving userId: $e');
+      View360Logger.debug('View360Call UserStorage error saving userId: $e');
     }
   }
 
@@ -54,7 +55,7 @@ class UserStorage {
         return id;
       }
     } catch (e) {
-      debugPrint('View360Call UserStorage error getting userId: $e');
+      View360Logger.debug('View360Call UserStorage error getting userId: $e');
     }
     return _cachedUserId;
   }
@@ -68,7 +69,7 @@ class UserStorage {
         await prefs.remove(keyUserId);
       }
     } catch (e) {
-      debugPrint('View360Call UserStorage error clearing storage: $e');
+      View360Logger.debug('View360Call UserStorage error clearing storage: $e');
     }
   }
 }

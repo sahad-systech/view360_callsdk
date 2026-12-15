@@ -1,11 +1,11 @@
 name: view360_call
-description: "A new Flutter package project."
+description: "Flutter SDK for View360 audio calls: LiveKit media, FCM call pushes, native incoming-call UI (CallKit / full-screen notification) and the View360 call lifecycle APIs."
 version: 0.0.1
-homepage:
+publish_to: none
 
 environment:
   sdk: ^3.10.0
-  flutter: ">=1.17.0"
+  flutter: ">=3.38.0"
 
 dependencies:
   firebase_core: ">=2.0.0 <6.0.0"

@@ -19,12 +19,34 @@ class IncomingCallParser {
   /// Determines whether the provided message payload corresponds to a call cancellation event.
   static bool isCancelCall(Map<String, dynamic>? data) {
     if (data == null) return false;
-    final type = data[typeKey] ?? data['notification_type'] ?? data['action'];
-    return type == cancelCallType ||
-        type == 'cancel' ||
-        type == 'call_cancelled' ||
-        type == 'call_canceled';
+    // Check every candidate key: a payload may carry e.g. `type: "call"` plus
+    // `action: "cancel"`, so only looking at the first non-null key misses it.
+    for (final key in const [
+      typeKey,
+      'notification_type',
+      'action',
+      'event',
+      'status',
+    ]) {
+      final value = data[key]?.toString().trim().toLowerCase();
+      if (value != null && _cancelTypes.contains(value)) return true;
+    }
+    return false;
   }
+
+  static const Set<String> _cancelTypes = {
+    'cancel_call',
+    'call_cancel',
+    'cancel',
+    'cancelled',
+    'canceled',
+    'call_cancelled',
+    'call_canceled',
+    'call_ended',
+    'end_call',
+    'call_missed',
+    'missed_call',
+  };
 
   /// Extracts the callId from a call cancellation payload.
   static String? parseCancelCallId(Map<String, dynamic>? data) {
@@ -81,17 +103,23 @@ class IncomingCallParser {
       );
     }
 
-    final rawTimestamp = data['timestamp'];
-    if (rawTimestamp == null) {
-      throw const View360CallException(
-        'Missing "timestamp" in incoming-call payload',
-      );
-    }
-
     final callerName = (data['callerName'] ?? data['caller_name'])
         ?.toString()
         .trim();
-    final timestamp = _parseTimestamp(rawTimestamp);
+
+    // A missing or unparseable timestamp must not drop a ringing call: fall
+    // back to the time the push was received.
+    final rawTimestamp = data['timestamp'];
+    DateTime timestamp;
+    if (rawTimestamp == null) {
+      timestamp = DateTime.now().toUtc();
+    } else {
+      try {
+        timestamp = _parseTimestamp(rawTimestamp);
+      } on View360CallException {
+        timestamp = DateTime.now().toUtc();
+      }
+    }
 
     return IncomingCallEvent(
       callId: callId,

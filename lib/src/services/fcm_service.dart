@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:developer';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/api_uri.dart';
 import '../core/view360_call_exception.dart';
+import '../core/view360_logger.dart';
 import '../models/user_registration_response.dart';
 import 'user_service.dart';
 import 'user_storage.dart';
@@ -100,13 +101,17 @@ class FCMService {
       // ignore: deprecated_member_use
       final token = await _instance.getToken(vapidKey: vapidKey);
       _fcmToken = token;
-      log(token ?? 'null', name: 'FCMService - FCM token');
+      View360Logger.log(
+        'FCM token retrieved: $token',
+        name: 'View360Call.FCMService',
+      );
       if (token != null && registerToServer) {
         final targetBaseUrl = baseUrl ?? _baseUrl;
 
         if (targetBaseUrl != null) {
           await registerTokenToServer(
             fcmToken: token,
+            userId: userId,
             baseUrl: targetBaseUrl,
             deviceId: deviceId ?? _deviceId,
             deviceType: deviceType ?? _deviceType,
@@ -116,7 +121,7 @@ class FCMService {
 
       return token;
     } catch (e) {
-      debugPrint('View360 FCM token error: $e');
+      View360Logger.debug('View360 FCM token error: $e');
       _fcmToken = null;
       return null;
     }
@@ -124,8 +129,8 @@ class FCMService {
 
   /// Registers the FCM device token with the backend server via `POST /api/users/fcm-token`.
   ///
-  /// The [userId] is optional; if omitted, it is automatically retrieved from [UserStorage]
-  /// (`await _userStorage.getUserId()`) or the cached session.
+  /// The [userId] is optional; if omitted, the configured user ID is used, then
+  /// the one stored in [UserStorage].
   ///
   /// Request format:
   /// ```json
@@ -138,12 +143,17 @@ class FCMService {
   /// ```
   Future<bool> registerTokenToServer({
     required String fcmToken,
+    String? userId,
     String? baseUrl,
     String? deviceType,
     String? deviceId,
     bool throwOnError = false,
   }) async {
-    final effectiveUserId = await _userStorage.getUserId();
+    final explicitUserId = userId?.trim();
+    final effectiveUserId =
+        (explicitUserId != null && explicitUserId.isNotEmpty)
+        ? explicitUserId
+        : (_userId ?? await _userStorage.getUserId());
     if (effectiveUserId == null || effectiveUserId.trim().isEmpty) {
       const msg =
           'Cannot register FCM token: userId is null or empty. Ensure user is registered or provide a userId.';
@@ -162,14 +172,14 @@ class FCMService {
       final uri = buildTokenRegistrationUri(effectiveBaseUrl);
       final effectiveDeviceType =
           deviceType ?? _deviceType ?? getDefaultDeviceType();
-      // final effectiveDeviceId = deviceId ?? _deviceId;
+      final effectiveDeviceId = (deviceId ?? _deviceId)?.trim();
 
       final body = <String, dynamic>{
         'userId': effectiveUserId,
         'fcmToken': fcmToken,
         'deviceType': effectiveDeviceType,
-        // if (effectiveDeviceId != null && effectiveDeviceId.isNotEmpty)
-        //   'deviceId': effectiveDeviceId,
+        if (effectiveDeviceId != null && effectiveDeviceId.isNotEmpty)
+          'deviceId': effectiveDeviceId,
       };
 
       final response = await _client.post(
@@ -189,7 +199,9 @@ class FCMService {
         return false;
       }
     } catch (e, stackTrace) {
-      debugPrint('View360 FCM token registration exception: $e\n$stackTrace');
+      View360Logger.debug(
+        'View360 FCM token registration exception: $e\n$stackTrace',
+      );
       if (throwOnError) {
         if (e is View360CallException) rethrow;
         throw View360CallException('Error registering FCM token: $e', cause: e);
@@ -211,7 +223,7 @@ class FCMService {
       );
       return token;
     } catch (e) {
-      debugPrint('View360 FCM token error: $e');
+      View360Logger.debug('View360 FCM token error: $e');
       return null;
     }
   }
@@ -239,6 +251,7 @@ class FCMService {
     try {
       return await service.registerTokenToServer(
         fcmToken: fcmToken,
+        userId: userId,
         baseUrl: baseUrl,
         deviceType: deviceType,
         deviceId: deviceId,
@@ -408,7 +421,9 @@ class FCMService {
           autoRegisterToken: false,
         );
       } catch (e) {
-        debugPrint('View360 FCM initialization user registration error: $e');
+        View360Logger.debug(
+          'View360 FCM initialization user registration error: $e',
+        );
       }
     }
 
@@ -438,21 +453,22 @@ class FCMService {
       // ignore: deprecated_member_use
       _tokenRefreshSubscription = _instance.onTokenRefresh.listen((newToken) {
         _fcmToken = newToken;
-        if (registerToServer) {
-          final targetUserId = effectiveUserId ?? _userId;
-          final targetBaseUrl = baseUrl ?? _baseUrl;
-          if (targetUserId != null && targetBaseUrl != null) {
-            registerTokenToServer(
-              fcmToken: newToken,
-              baseUrl: targetBaseUrl,
-              deviceId: deviceId ?? _deviceId,
-              deviceType: deviceType ?? _deviceType,
-            );
-          }
+        final targetBaseUrl = _baseUrl;
+        if (registerToServer && targetBaseUrl != null) {
+          // Resolve the user at refresh time (not at init time) so a token
+          // rotated after logout / user switch is not registered to the old user.
+          registerTokenToServer(
+            fcmToken: newToken,
+            baseUrl: targetBaseUrl,
+            deviceId: _deviceId,
+            deviceType: _deviceType,
+          );
         }
       });
     } catch (e) {
-      debugPrint('View360 FCM onTokenRefresh subscription skipped/error: $e');
+      View360Logger.debug(
+        'View360 FCM onTokenRefresh subscription skipped/error: $e',
+      );
     }
   }
 
@@ -466,28 +482,12 @@ class FCMService {
   }
 
   /// Constructs the full URI for the `/api/users/fcm-token` endpoint.
-  static Uri buildTokenRegistrationUri(String baseUrl) {
-    var base = baseUrl.trim();
-    while (base.endsWith('/')) {
-      base = base.substring(0, base.length - 1);
-    }
-    if (base.endsWith('/api')) {
-      return Uri.parse('$base/users/fcm-token');
-    }
-    return Uri.parse('$base/api/users/fcm-token');
-  }
+  static Uri buildTokenRegistrationUri(String baseUrl) =>
+      buildApiUri(baseUrl, '/users/fcm-token');
 
   /// Constructs the full URI for the `/api/users/register` endpoint.
-  static Uri buildUserRegistrationUri(String baseUrl) {
-    var base = baseUrl.trim();
-    while (base.endsWith('/')) {
-      base = base.substring(0, base.length - 1);
-    }
-    if (base.endsWith('/api')) {
-      return Uri.parse('$base/users/register');
-    }
-    return Uri.parse('$base/api/users/register');
-  }
+  static Uri buildUserRegistrationUri(String baseUrl) =>
+      UserService.buildUserRegistrationUri(baseUrl);
 
   /// Detects the default device type based on the current Flutter platform.
   static String getDefaultDeviceType() {
