@@ -7,7 +7,6 @@ import 'package:livekit_client/livekit_client.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../core/view360_call_exception.dart';
-import '../core/view360_logger.dart';
 import '../models/livekit_token_response.dart';
 
 /// Room connectivity changes emitted by [LiveKitService.connectionEvents].
@@ -48,7 +47,6 @@ class LiveKitService {
   );
 
   static bool _liveKitInitialized = false;
-  static bool _liveKitLoggerAttached = false;
 
   final http.Client? _httpClient;
   final ConnectOptions _connectOptions;
@@ -170,9 +168,6 @@ class LiveKitService {
         'participantName': trimmedParticipant,
       };
 
-      _logStatus(
-        'POST $uri | roomName=$trimmedRoom | participantName=$trimmedParticipant',
-      );
       final response = await _client.post(
         uri,
         headers: const {'Content-Type': 'application/json'},
@@ -198,9 +193,6 @@ class LiveKitService {
           );
         }
         if (cacheResult) _lastTokenResponse = parsed;
-        _logStatus(
-          'POST $uri -> HTTP ${response.statusCode} | roomName=${parsed.roomName} | participantName=${parsed.participantName} | serverUrl=${parsed.serverUrl}',
-        );
         return parsed;
       } else {
         final serverMessage =
@@ -208,22 +200,9 @@ class LiveKitService {
         final errorMsg = serverMessage.isNotEmpty
             ? serverMessage
             : 'Failed to generate LiveKit token. HTTP ${response.statusCode}: ${response.body}';
-        _logStatus(
-          'POST $uri -> HTTP ${response.statusCode} | error=$errorMsg',
-          level: 900,
-        );
         throw View360CallException(errorMsg, statusCode: response.statusCode);
       }
-    } catch (e, stackTrace) {
-      _logStatus(
-        'Token generation exception: $e',
-        level: 1000,
-        error: e,
-        stackTrace: stackTrace,
-      );
-      View360Logger.debug(
-        'View360 LiveKit token generation exception: $e\n$stackTrace',
-      );
+    } catch (e) {
       if (e is View360CallException) rethrow;
       throw View360CallException(
         'Error generating LiveKit token: $e',
@@ -276,21 +255,6 @@ class LiveKitService {
   }
 
   Future<void> _ensureLiveKitInitialized() async {
-    if (!_liveKitLoggerAttached && kDebugMode) {
-      _liveKitLoggerAttached = true;
-      try {
-        setLoggingLevel(LoggerLevel.kINFO);
-        logger.onRecord.listen((record) {
-          View360Logger.log(
-            '[${record.level.name}] ${record.message}',
-            name: 'View360Call.LiveKitSDK',
-            level: record.level.value,
-            error: record.error,
-            stackTrace: record.stackTrace,
-          );
-        });
-      } catch (_) {}
-    }
     if (_liveKitInitialized) return;
     try {
       // ignore: experimental_member_use
@@ -299,15 +263,7 @@ class LiveKitService {
         initialAudioSessionOptions: const AudioSessionOptions.communication(),
       );
       _liveKitInitialized = true;
-      _logStatus('LiveKitClient initialized with communication audio session.');
-    } catch (error, stackTrace) {
-      _logStatus(
-        'LiveKitClient.initialize skipped/error: $error',
-        level: 900,
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
+    } catch (_) {}
   }
 
   Future<void> _ensureMicrophonePermission() async {
@@ -317,7 +273,6 @@ class LiveKitService {
       if (!status.isGranted) {
         status = await Permission.microphone.request();
       }
-      _logStatus('Microphone permission status: $status');
       if (status.isDenied ||
           status.isPermanentlyDenied ||
           status.isRestricted) {
@@ -329,7 +284,6 @@ class LiveKitService {
       rethrow;
     } catch (error) {
       // Some platforms/tests do not implement permission_handler; let LiveKit handle capture directly.
-      _logStatus('Microphone permission check skipped: $error');
     }
   }
 
@@ -345,12 +299,6 @@ class LiveKitService {
 
     final effectiveServerUrl = serverUrl.trim();
     final effectiveToken = token.trim();
-    View360Logger.debug(
-      '[LiveKitService] Connecting to serverUrl=$effectiveServerUrl',
-    );
-    _logStatus(
-      'Connecting to serverUrl=$effectiveServerUrl | ${_summarizeJwtClaims(effectiveToken)}',
-    );
 
     await _ensureLiveKitInitialized();
     await _ensureMicrophonePermission();
@@ -367,20 +315,7 @@ class LiveKitService {
         effectiveToken,
         connectOptions: _connectOptions,
       );
-      _logStatus(
-        'Connected to room="${room.name}" | localIdentity=${room.localParticipant?.identity} | canPublish=${room.localParticipant?.permissions.canPublish} | canPublishSources=${room.localParticipant?.permissions.canPublishSources} | canSubscribe=${room.localParticipant?.permissions.canSubscribe} | remoteParticipants=${room.remoteParticipants.length} | canPlaybackAudio=${room.canPlaybackAudio}',
-      );
-    } catch (error, stackTrace) {
-      _logStatus(
-        'room.connect failed (serverUrl=$effectiveServerUrl): $error',
-        level: 1000,
-        error: error,
-        stackTrace: stackTrace,
-      );
-      View360Logger.debug(
-        '[LiveKitService] Failure occurred during room.connect(serverUrl=$effectiveServerUrl): $error\n$stackTrace',
-      );
-
+    } catch (error) {
       await _safeDisconnect(room, listener);
 
       throw View360CallException(
@@ -393,7 +328,6 @@ class LiveKitService {
     if (permissions != null && !permissions.canPublish) {
       const msg =
           'LiveKit token does not allow publishing (canPublish=false). Cannot enable microphone.';
-      _logStatus(msg, level: 1000);
       await _safeDisconnect(room, listener);
       throw const View360CallException(msg);
     }
@@ -406,26 +340,7 @@ class LiveKitService {
       if (micPub != null && micPub.muted) {
         await micPub.unmute();
       }
-      _logStatus(
-        'Local microphone enabled | sid=${micPub?.sid} | muted=${micPub?.muted} | trackActive=${micPub?.track?.isActive}',
-      );
-      if (micPub == null) {
-        _logStatus(
-          'Warning: setMicrophoneEnabled(true) returned null (no audio track published). Check participant token canPublish permissions.',
-          level: 900,
-        );
-      }
-    } catch (error, stackTrace) {
-      _logStatus(
-        'Microphone initialization failed (roomState=${room.connectionState}, canPublish=${room.localParticipant?.permissions.canPublish}, remoteParticipants=${room.remoteParticipants.length}): $error',
-        level: 1000,
-        error: error,
-        stackTrace: stackTrace,
-      );
-      View360Logger.debug(
-        '[LiveKitService] Failure occurred during microphone initialization: $error\n$stackTrace',
-      );
-
+    } catch (error) {
       await _safeDisconnect(room, listener);
 
       throw View360CallException(
@@ -439,91 +354,33 @@ class LiveKitService {
 
   void _attachRoomDiagnostics(Room room, EventsListener<RoomEvent> listener) {
     listener
-      ..on<RoomConnectedEvent>((event) {
-        _logStatus(
-          'RoomConnectedEvent: room=${event.room.name} | remoteParticipants=${event.room.remoteParticipants.length}',
-        );
-      })
-      ..on<ParticipantConnectedEvent>((event) {
-        _logStatus(
-          'ParticipantConnectedEvent: identity=${event.participant.identity} | audioPubs=${event.participant.audioTrackPublications.length}',
-        );
-      })
-      ..on<ParticipantDisconnectedEvent>((event) {
-        _logStatus(
-          'ParticipantDisconnectedEvent: identity=${event.participant.identity}',
-        );
-      })
-      ..on<LocalTrackPublishedEvent>((event) {
-        _logStatus(
-          'LocalTrackPublishedEvent: sid=${event.publication.sid} | source=${event.publication.source} | muted=${event.publication.muted}',
-        );
-      })
-      ..on<TrackPublishedEvent>((event) {
-        _logStatus(
-          'Remote TrackPublishedEvent: participant=${event.participant.identity} | sid=${event.publication.sid} | kind=${event.publication.kind} | subscribed=${event.publication.subscribed}',
-        );
-      })
       ..on<TrackSubscribedEvent>((event) async {
         final track = event.track;
-        _logStatus(
-          'TrackSubscribedEvent: participant=${event.participant.identity} | kind=${track.kind} | sid=${track.sid} | muted=${track.muted} | active=${track.isActive}',
-        );
         if (track is RemoteAudioTrack) {
           try {
             await track.start();
             if (!room.canPlaybackAudio) {
               await room.startAudio();
             }
-          } catch (error, stackTrace) {
-            _logStatus(
-              'Error starting remote audio track ${track.sid}: $error',
-              level: 900,
-              error: error,
-              stackTrace: stackTrace,
-            );
-          }
+          } catch (_) {}
         }
       })
-      ..on<TrackSubscriptionExceptionEvent>((event) {
-        _logStatus(
-          'TrackSubscriptionExceptionEvent: participant=${event.participant?.identity} | sid=${event.sid} | reason=${event.reason}',
-          level: 1000,
-        );
-      })
-      ..on<TrackMutedEvent>((event) {
-        _logStatus(
-          'TrackMutedEvent: participant=${event.participant.identity} | sid=${event.publication.sid} | kind=${event.publication.kind}',
-        );
-      })
-      ..on<TrackUnmutedEvent>((event) {
-        _logStatus(
-          'TrackUnmutedEvent: participant=${event.participant.identity} | sid=${event.publication.sid} | kind=${event.publication.kind}',
-        );
-      })
       ..on<AudioPlaybackStatusChanged>((event) async {
-        _logStatus(
-          'AudioPlaybackStatusChanged: isPlaying=${event.isPlaying} | canPlaybackAudio=${room.canPlaybackAudio}',
-          level: event.isPlaying ? 800 : 900,
-        );
         if (!event.isPlaying) {
           await _startAudioPlayback(room);
         }
       })
       ..on<RoomReconnectingEvent>((_) {
-        _logStatus('RoomReconnectingEvent: reconnecting...', level: 900);
         if (identical(_room, room)) {
           _emitConnectionEvent(LiveKitConnectionEvent.reconnecting);
         }
       })
       ..on<RoomReconnectedEvent>((_) {
-        _logStatus('RoomReconnectedEvent: reconnected.');
         if (identical(_room, room)) {
           _emitConnectionEvent(LiveKitConnectionEvent.reconnected);
         }
       })
       ..on<RoomDisconnectedEvent>((event) async {
-        _logStatus('RoomDisconnectedEvent: reason=${event.reason}', level: 900);
         if (identical(_room, room)) {
           _room = null;
           _roomListener = null;
@@ -537,37 +394,17 @@ class LiveKitService {
   Future<void> _startAudioPlayback(Room room) async {
     try {
       await room.startAudio();
-      _logStatus(
-        'room.startAudio() completed | canPlaybackAudio=${room.canPlaybackAudio}',
-      );
-    } catch (error, stackTrace) {
-      _logStatus(
-        'room.startAudio() failed: $error',
-        level: 900,
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
+    } catch (_) {}
   }
 
   Future<void> _startExistingRemoteAudioTracks(Room room) async {
     for (final participant in room.remoteParticipants.values) {
       for (final pub in participant.audioTrackPublications) {
         final track = pub.track;
-        _logStatus(
-          'Existing remote audio pub: participant=${participant.identity} | sid=${pub.sid} | subscribed=${pub.subscribed} | muted=${pub.muted} | hasTrack=${track != null}',
-        );
         if (track is RemoteAudioTrack) {
           try {
             await track.start();
-          } catch (error, stackTrace) {
-            _logStatus(
-              'Error starting existing remote audio track ${track.sid}: $error',
-              level: 900,
-              error: error,
-              stackTrace: stackTrace,
-            );
-          }
+          } catch (_) {}
         }
       }
     }
@@ -581,17 +418,7 @@ class LiveKitService {
         preferred,
         force: AudioManager.instance.isSpeakerOutputForced,
       );
-      _logStatus(
-        'Speaker routing applied | speakerPreferred=$preferred | forced=${AudioManager.instance.isSpeakerOutputForced}',
-      );
-    } catch (error, stackTrace) {
-      _logStatus(
-        'Failed to apply speaker routing after connect: $error',
-        level: 900,
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
+    } catch (_) {}
   }
 
   Future<void> mute() async {
@@ -602,7 +429,6 @@ class LiveKitService {
     }
 
     await participant.setMicrophoneEnabled(false);
-    _logStatus('Local microphone muted.');
   }
 
   Future<void> unmute() async {
@@ -613,7 +439,6 @@ class LiveKitService {
     }
 
     await participant.setMicrophoneEnabled(true);
-    _logStatus('Local microphone unmuted.');
   }
 
   Future<void> setSpeakerOn(bool enabled, {bool force = false}) async {
@@ -626,11 +451,7 @@ class LiveKitService {
         enabled,
         force: force,
       );
-      _logStatus('Speaker output set to enabled=$enabled, force=$force');
-    } catch (error, stackTrace) {
-      View360Logger.debug(
-        '[LiveKitService] Failed to set speaker: $error\n$stackTrace',
-      );
+    } catch (error) {
       throw View360CallException(
         'Failed to set speaker to $enabled: $error',
         cause: error,
@@ -657,7 +478,6 @@ class LiveKitService {
     await listener?.dispose();
     await room.disconnect();
     await room.dispose();
-    _logStatus('Disconnected and disposed LiveKit room.');
   }
 
   Future<void> _safeDisconnect(
@@ -673,43 +493,10 @@ class LiveKitService {
     } catch (_) {}
     try {
       await room.disconnect();
-    } catch (disconnectError, disconnectStackTrace) {
-      View360Logger.debug(
-        '[LiveKitService] Error while disconnecting room after failure: $disconnectError\n$disconnectStackTrace',
-      );
-    }
+    } catch (_) {}
     try {
       await room.dispose();
     } catch (_) {}
-  }
-
-  String _summarizeJwtClaims(String token) {
-    try {
-      final parts = token.split('.');
-      if (parts.length != 3) return 'tokenFormat=non-jwt';
-      final normalized = base64Url.normalize(parts[1]);
-      final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
-      if (payload is! Map) return 'tokenFormat=invalid-claims';
-      final video = payload['video'];
-      return 'jwt(sub=${payload['sub']}, exp=${payload['exp']}, video=$video)';
-    } catch (_) {
-      return 'tokenFormat=unreadable';
-    }
-  }
-
-  void _logStatus(
-    String message, {
-    int level = 800,
-    Object? error,
-    StackTrace? stackTrace,
-  }) {
-    View360Logger.log(
-      message,
-      name: 'View360Call.LiveKitService',
-      level: level,
-      error: error,
-      stackTrace: stackTrace,
-    );
   }
 
   /// Disposes internal resources such as the HTTP client.

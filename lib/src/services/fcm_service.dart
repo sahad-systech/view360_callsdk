@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/api_uri.dart';
@@ -26,6 +27,8 @@ class FCMService {
   String? _deviceId;
   String? _deviceType;
   String? _fcmToken;
+  final String _apnsEnv;
+  final Future<String?> Function()? _voipTokenProvider;
 
   FCMService({
     FirebaseMessaging? messaging,
@@ -35,7 +38,11 @@ class FCMService {
     String? userId,
     String? deviceId,
     String? deviceType,
-  }) : _messaging = messaging,
+    String? apnsEnv,
+    Future<String?> Function()? voipTokenProvider,
+  }) : _apnsEnv = apnsEnv ?? (kReleaseMode ? 'production' : 'sandbox'),
+       _voipTokenProvider = voipTokenProvider,
+       _messaging = messaging,
        _httpClient = httpClient,
        _userStorage = userStorage ?? UserStorage(initialUserId: userId),
        _baseUrl = baseUrl,
@@ -101,10 +108,6 @@ class FCMService {
       // ignore: deprecated_member_use
       final token = await _instance.getToken(vapidKey: vapidKey);
       _fcmToken = token;
-      View360Logger.log(
-        'FCM token retrieved: $token',
-        name: 'View360Call.FCMService',
-      );
       if (token != null && registerToServer) {
         final targetBaseUrl = baseUrl ?? _baseUrl;
 
@@ -121,8 +124,22 @@ class FCMService {
 
       return token;
     } catch (e) {
-      View360Logger.debug('View360 FCM token error: $e');
       _fcmToken = null;
+      return null;
+    }
+  }
+
+  /// The iOS PushKit (VoIP) token held by the CallKit plugin, or `null` on
+  /// other platforms and before the host `AppDelegate` has supplied one.
+  Future<String?> _readVoipToken() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return null;
+    try {
+      final provider = _voipTokenProvider;
+      final token = provider != null
+          ? await provider()
+          : (await FlutterCallkitIncoming.getDevicePushTokenVoIP())?.toString();
+      return token == null || token.isEmpty ? null : token;
+    } catch (e) {
       return null;
     }
   }
@@ -141,6 +158,8 @@ class FCMService {
   ///   "deviceId": "optional-device-id"
   /// }
   /// ```
+  ///
+  /// On iOS, `voipToken` and `apnsEnv` are added once a PushKit token exists.
   Future<bool> registerTokenToServer({
     required String fcmToken,
     String? userId,
@@ -174,18 +193,27 @@ class FCMService {
           deviceType ?? _deviceType ?? getDefaultDeviceType();
       final effectiveDeviceId = (deviceId ?? _deviceId)?.trim();
 
+      final voipToken = effectiveDeviceType.trim().toLowerCase() == 'ios'
+          ? await _readVoipToken()
+          : null;
+
       final body = <String, dynamic>{
         'userId': effectiveUserId,
         'fcmToken': fcmToken,
         'deviceType': effectiveDeviceType,
         if (effectiveDeviceId != null && effectiveDeviceId.isNotEmpty)
           'deviceId': effectiveDeviceId,
+        if (voipToken != null) ...{'voipToken': voipToken, 'apnsEnv': _apnsEnv},
       };
 
       final response = await _client.post(
         uri,
         headers: const {'Content-Type': 'application/json'},
         body: jsonEncode(body),
+      );
+      View360Logger.log(
+        'POST /api/users/fcm-token -> ${response.statusCode}: ${response.body}',
+        name: 'View360Call.FCMService',
       );
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -199,8 +227,12 @@ class FCMService {
         return false;
       }
     } catch (e, stackTrace) {
-      View360Logger.debug(
-        'View360 FCM token registration exception: $e\n$stackTrace',
+      View360Logger.log(
+        'POST /api/users/fcm-token failed: $e',
+        name: 'View360Call.FCMService',
+        level: 1000,
+        error: e,
+        stackTrace: stackTrace,
       );
       if (throwOnError) {
         if (e is View360CallException) rethrow;
@@ -223,7 +255,6 @@ class FCMService {
       );
       return token;
     } catch (e) {
-      View360Logger.debug('View360 FCM token error: $e');
       return null;
     }
   }
@@ -420,11 +451,7 @@ class FCMService {
           storeUserId: true,
           autoRegisterToken: false,
         );
-      } catch (e) {
-        View360Logger.debug(
-          'View360 FCM initialization user registration error: $e',
-        );
-      }
+      } catch (_) {}
     }
 
     if (userId != null) {
@@ -465,11 +492,7 @@ class FCMService {
           );
         }
       });
-    } catch (e) {
-      View360Logger.debug(
-        'View360 FCM onTokenRefresh subscription skipped/error: $e',
-      );
-    }
+    } catch (_) {}
   }
 
   /// Disposes resources used by the service.

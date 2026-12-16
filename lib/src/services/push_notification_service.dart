@@ -5,7 +5,6 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
-import '../core/view360_logger.dart';
 import 'incoming_call_parser.dart';
 
 /// Sets up push notifications for the host app: permission prompt, iOS
@@ -39,14 +38,7 @@ class View360Push {
   Future<void> _initialize() async {
     try {
       final messaging = FirebaseMessaging.instance;
-      final settings = await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
-      View360Logger.debug(
-        '[View360Push] Permission: ${settings.authorizationStatus}',
-      );
+      await messaging.requestPermission(alert: true, badge: true, sound: true);
 
       await messaging.setForegroundNotificationPresentationOptions(
         alert: true,
@@ -84,7 +76,6 @@ class View360Push {
     } catch (e) {
       // Allow a later retry if setup failed.
       _initFuture = null;
-      View360Logger.debug('[View360Push] Initialization failed: $e');
     }
   }
 
@@ -131,7 +122,8 @@ class View360Push {
     final display = extractForegroundNotification(message);
     if (display == null) return;
     await show(
-      id: (message.messageId ?? '${DateTime.now().microsecondsSinceEpoch}')
+      id:
+          (message.messageId ?? '${DateTime.now().microsecondsSinceEpoch}')
               .hashCode &
           0x7fffffff,
       title: display.title,

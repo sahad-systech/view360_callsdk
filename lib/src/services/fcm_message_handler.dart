@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 
-import '../core/view360_logger.dart';
 import '../models/incoming_call_event.dart';
 import 'call_notification_service.dart';
 import 'incoming_call_parser.dart';
@@ -107,11 +106,7 @@ class FCMMessageHandlerService {
         _customOnMessageStream ?? FirebaseMessaging.onMessage;
     _onMessageSubscription = onMessageStream.listen(
       _handleRemoteMessage,
-      onError: (error, stackTrace) {
-        View360Logger.debug(
-          'View360Call: FCM onMessage error: $error\n$stackTrace',
-        );
-      },
+      onError: (error, stackTrace) {},
     );
 
     // 2. Background notification tap listener (app was in background)
@@ -119,11 +114,7 @@ class FCMMessageHandlerService {
         _customOnMessageOpenedAppStream ?? FirebaseMessaging.onMessageOpenedApp;
     _onMessageOpenedAppSubscription = onMessageOpenedAppStream.listen(
       _handleRemoteMessage,
-      onError: (error, stackTrace) {
-        View360Logger.debug(
-          'View360Call: FCM onMessageOpenedApp error: $error\n$stackTrace',
-        );
-      },
+      onError: (error, stackTrace) {},
     );
 
     // 3. Terminated app launch handling (app opened by tapping notification)
@@ -151,11 +142,7 @@ class FCMMessageHandlerService {
         _handledInitialMessageId = messageId;
         _handleRemoteMessage(initialMessage);
       }
-    } catch (error, stackTrace) {
-      View360Logger.debug(
-        'View360Call: Error checking getInitialMessage: $error\n$stackTrace',
-      );
-    }
+    } catch (_) {}
   }
 
   /// Processes an incoming [RemoteMessage].
@@ -187,9 +174,6 @@ class FCMMessageHandlerService {
       CallNotificationService.showIncomingCall(event);
       _deliverEvent(event);
     } catch (error, stackTrace) {
-      View360Logger.debug(
-        'View360Call: Failed to parse incoming-call payload: $error\n$stackTrace',
-      );
       if (!_incomingCallController.isClosed) {
         _incomingCallController.addError(error, stackTrace);
       }

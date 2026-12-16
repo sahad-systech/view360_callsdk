@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import '../core/view360_call_config.dart';
 import '../core/view360_call_exception.dart';
 import '../core/view360_call_state.dart';
-import '../core/view360_logger.dart';
 import '../services/livekit_service.dart';
 
 class View360CallController extends ChangeNotifier {
@@ -125,9 +124,7 @@ class View360CallController extends ChangeNotifier {
           isSpeakerOn: _liveKitService.isSpeakerOn,
         ),
       );
-    } catch (error, stackTrace) {
-      View360Logger.debug('LiveKit connection failed: $error\n$stackTrace');
-
+    } catch (error) {
       _updateState(
         View360CallState(
           status: View360CallStatus.failed,

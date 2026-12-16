@@ -4,7 +4,6 @@ import 'package:http/http.dart' as http;
 
 import '../core/api_uri.dart';
 import '../core/view360_call_exception.dart';
-import '../core/view360_logger.dart';
 import '../models/user_registration_response.dart';
 import 'user_storage.dart';
 
@@ -136,10 +135,7 @@ class UserService {
         }
         return parsedResponse;
       }
-    } catch (e, stackTrace) {
-      View360Logger.debug(
-        'View360 user registration exception: $e\n$stackTrace',
-      );
+    } catch (e) {
       if (throwOnError) {
         if (e is View360CallException) rethrow;
         throw View360CallException('Error registering user: $e', cause: e);

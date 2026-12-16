@@ -176,7 +176,7 @@ await call.registerUser(name: 'userb', email: 'userb@example.com');
 final token = await call.genLiveKitToken(roomName: 'demo', participantName: 'usera');
 ```
 
-Logs are only written in debug builds. Override with `View360Logger.enabled = true/false`.
+The SDK logs only the initiate-call and FCM-token registration APIs, and only in debug builds. Override with `View360Logger.enabled = true/false`.
 
 ---
 

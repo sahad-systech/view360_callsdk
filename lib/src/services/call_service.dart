@@ -215,8 +215,6 @@ class CallService {
       throwOnError: throwOnError,
       parseResponse: (json, statusCode) =>
           CallAcceptResponse.fromJson(json, statusCode: statusCode),
-      describeResponse: (res) =>
-          'success=${res.success} | message=${res.message}${res.data != null ? ' | callId=${res.data!.callId} | status=${res.data!.status} | roomName=${res.data!.roomName}' : ''}',
       errorFactory: (message, statusCode) => CallAcceptResponse(
         success: false,
         message: message,
@@ -246,8 +244,6 @@ class CallService {
       throwOnError: throwOnError,
       parseResponse: (json, statusCode) =>
           CallStatusResponse.fromJson(json, statusCode: statusCode),
-      describeResponse: (res) =>
-          'success=${res.success} | message=${res.message}${res.data != null ? ' | callId=${res.data!.callId} | status=${res.data!.status}' : ''}',
       errorFactory: (message, statusCode) => CallStatusResponse(
         success: false,
         message: message,
@@ -278,8 +274,6 @@ class CallService {
       throwOnError: throwOnError,
       parseResponse: (json, statusCode) =>
           CallEndResponse.fromJson(json, statusCode: statusCode),
-      describeResponse: (res) =>
-          'success=${res.success} | message=${res.message}${res.data != null ? ' | callId=${res.data!.callId} | status=${res.data!.status} | duration=${res.data!.duration}' : ''}',
       errorFactory: (message, statusCode) => CallEndResponse(
         success: false,
         message: message,
@@ -309,8 +303,6 @@ class CallService {
       throwOnError: throwOnError,
       parseResponse: (json, statusCode) =>
           CallStatusResponse.fromJson(json, statusCode: statusCode),
-      describeResponse: (res) =>
-          'success=${res.success} | message=${res.message}${res.data != null ? ' | callId=${res.data!.callId} | status=${res.data!.status}' : ''}',
       errorFactory: (message, statusCode) => CallStatusResponse(
         success: false,
         message: message,
@@ -325,7 +317,6 @@ class CallService {
     required String actionName,
     required T Function(Map<String, dynamic> json, int? statusCode)
     parseResponse,
-    required String Function(T response) describeResponse,
     required T Function(String message, int? statusCode) errorFactory,
     String? bearerToken,
     String? userId,
@@ -335,7 +326,6 @@ class CallService {
     final trimmedCallId = callId.trim();
     if (trimmedCallId.isEmpty) {
       final msg = 'Cannot $actionName: callId is empty.';
-      _logApiStatus(actionName, msg, level: 900);
       if (throwOnError) throw View360CallException(msg);
       return errorFactory(msg, null);
     }
@@ -343,7 +333,6 @@ class CallService {
     final effectiveBaseUrl = baseUrl ?? _baseUrl ?? _liveKitService?.baseUrl;
     if (effectiveBaseUrl == null || effectiveBaseUrl.trim().isEmpty) {
       final msg = 'Cannot $actionName: baseUrl is null or empty.';
-      _logApiStatus(actionName, msg, level: 900);
       if (throwOnError) throw View360CallException(msg);
       return errorFactory(msg, null);
     }
@@ -356,10 +345,6 @@ class CallService {
       );
 
       final uri = _buildEndpointUri(effectiveBaseUrl, endpointPath);
-      _logApiStatus(
-        actionName,
-        'POST $uri | callId=$trimmedCallId | auth=${_describeAuthHeader(auth.headers)}',
-      );
       final response = await _postWithAuthFallback(
         uri,
         auth,
@@ -370,11 +355,6 @@ class CallService {
       final jsonResponse = decodeJsonMap(response.body);
       final parsed = parseResponse(jsonResponse, response.statusCode);
       final isSuccess = response.statusCode >= 200 && response.statusCode < 300;
-      _logApiStatus(
-        actionName,
-        'POST $uri -> HTTP ${response.statusCode} | ${describeResponse(parsed)}',
-        level: isSuccess ? 800 : 900,
-      );
 
       if (isSuccess) {
         return parsed;
@@ -392,14 +372,7 @@ class CallService {
         return errorFactory(errorMsg, response.statusCode);
       }
       return parsed;
-    } catch (e, stackTrace) {
-      _logApiStatus(
-        actionName,
-        'Exception: $e',
-        level: 1000,
-        error: e,
-        stackTrace: stackTrace,
-      );
+    } catch (e) {
       if (throwOnError) {
         if (e is View360CallException) rethrow;
         throw View360CallException('Error during $actionName: $e', cause: e);
@@ -450,11 +423,13 @@ class CallService {
     final storedUserId = await _resolveStoredUserId();
     if (storedUserId == null || storedUserId.isEmpty) return response;
 
-    _logApiStatus(
-      actionName,
-      'LiveKit bearer token rejected (HTTP 401); retrying with x-user-id',
-      level: 900,
-    );
+    if (actionName == 'initiate call') {
+      _logApiStatus(
+        actionName,
+        'LiveKit bearer token rejected (HTTP 401); retrying with x-user-id',
+        level: 900,
+      );
+    }
     return _client.post(
       uri,
       headers: {'Content-Type': 'application/json', 'x-user-id': storedUserId},
@@ -475,7 +450,6 @@ class CallService {
     final cached = liveKit?.cachedToken?.trim();
     if (cached == null || cached.isEmpty) return null;
     if (isJwtExpired(cached)) {
-      _logApiStatus('auth', 'Cached LiveKit token is expired; skipping it.');
       return null;
     }
     return cached;

@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 
 import '../core/view360_call_config.dart';
 import '../core/view360_call_state.dart';
-import '../core/view360_logger.dart';
 import '../models/call_accept_response.dart';
 import '../models/call_end_response.dart';
 import '../models/call_status_response.dart';
@@ -39,8 +38,6 @@ class View360CallManager extends ChangeNotifier {
 
   /// Forwarded to [View360CallConfig.autoConnectOnAccept].
   final bool autoConnectOnAccept;
-
-  static const _tag = 'View360CallManager';
 
   View360Call? _call;
   IncomingCallEvent? _currentIncomingCall;
@@ -230,18 +227,7 @@ class View360CallManager extends ChangeNotifier {
       if (resolved != null && resolved.isNotEmpty) _currentUserId = resolved;
 
       call.controller.addListener(notifyListeners);
-      View360Logger.debug(
-        '[$_tag] Initialized for user=$resolved '
-        '(fcmTokenPresent=${call.fcmToken != null})',
-      );
-    } catch (e, st) {
-      View360Logger.log(
-        'Initialization error: $e',
-        name: _tag,
-        level: 1000,
-        error: e,
-        stackTrace: st,
-      );
+    } catch (_) {
     } finally {
       _isInitializing = false;
       notifyListeners();
@@ -262,16 +248,10 @@ class View360CallManager extends ChangeNotifier {
   void _registerCallbacks(View360Call call) {
     _incomingCallStreamSub = call.incomingCallStream.listen(
       (_) {},
-      onError: (Object error, StackTrace stackTrace) {
-        View360Logger.debug('[$_tag] Failed to handle incoming payload: $error');
-      },
+      onError: (Object error, StackTrace stackTrace) {},
     );
 
     call.onIncomingCall = (event) {
-      View360Logger.debug(
-        '[$_tag] Incoming call callId=${event.callId} '
-        'callerId=${event.callerId} room=${event.roomName}',
-      );
       _currentIncomingCall = event;
       notifyListeners();
       _showIncoming(event);
@@ -310,14 +290,7 @@ class View360CallManager extends ChangeNotifier {
               action.extra['callerName']?.toString() ??
               action.callerId,
         );
-      } catch (e, st) {
-        View360Logger.log(
-          'Error accepting call by ID: $e',
-          name: _tag,
-          level: 1000,
-          error: e,
-          stackTrace: st,
-        );
+      } catch (e) {
         _failAccept(action.callId, _messageOf(e));
       } finally {
         _inFlightAcceptCallIds.remove(action.callId);
@@ -381,9 +354,7 @@ class View360CallManager extends ChangeNotifier {
         } else {
           await call.disconnect();
         }
-      } catch (e) {
-        View360Logger.debug('[$_tag] Error cleaning up ended call: $e');
-      }
+      } catch (_) {}
       notifyListeners();
     };
   }
@@ -511,7 +482,9 @@ class View360CallManager extends ChangeNotifier {
     required String fallbackRoomName,
     String? callerName,
   }) async {
-    final callId = accepted.callId.isNotEmpty ? accepted.callId : fallbackCallId;
+    final callId = accepted.callId.isNotEmpty
+        ? accepted.callId
+        : fallbackCallId;
     _activeCallId = callId;
     _dismissIncoming();
 
@@ -541,14 +514,7 @@ class View360CallManager extends ChangeNotifier {
           roomName: roomName,
         );
       }
-    } catch (e, st) {
-      View360Logger.log(
-        'Error connecting to accepted call room: $e',
-        name: _tag,
-        level: 1000,
-        error: e,
-        stackTrace: st,
-      );
+    } catch (e) {
       if (_activeCallId == callId && !_isConnectionScreenOpen) {
         showErrorFeedback(_messageOf(e));
       }
@@ -628,7 +594,9 @@ class View360CallManager extends ChangeNotifier {
 
     try {
       final res = await call.rejectCall(event);
-      if (!res.success && res.message.isNotEmpty) showErrorFeedback(res.message);
+      if (!res.success && res.message.isNotEmpty) {
+        showErrorFeedback(res.message);
+      }
       notifyListeners();
       return res;
     } catch (e) {
@@ -669,9 +637,7 @@ class View360CallManager extends ChangeNotifier {
       } else {
         try {
           await call.disconnect();
-        } catch (e) {
-          View360Logger.debug('[$_tag] Error disconnecting call: $e');
-        }
+        } catch (_) {}
       }
     }
     notifyListeners();

@@ -56,6 +56,13 @@ class View360CallConfig {
   /// If not specified, the SDK automatically detects the current platform.
   final String? deviceType;
 
+  /// APNs environment of the iOS VoIP token: `sandbox` or `production`.
+  ///
+  /// Defaults to `production` in release builds and `sandbox` otherwise. Set it
+  /// when the build's `aps-environment` entitlement differs, for example a
+  /// release build run from Xcode with a development profile (`sandbox`).
+  final String? apnsEnv;
+
   /// Whether accepting on the native incoming-call UI automatically calls
   /// `POST /api/calls/accept` and connects to the LiveKit room with the
   /// receiver token returned by the server. Defaults to false.
@@ -83,6 +90,7 @@ class View360CallConfig {
     this.generateTokenOnInit = true,
     this.deviceId,
     this.deviceType,
+    this.apnsEnv,
     this.autoConnectOnAccept = false,
     this.autoRejectOnDecline = true,
     this.authTokenProvider,

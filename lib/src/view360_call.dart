@@ -6,7 +6,6 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'controllers/view360_call_controller.dart';
 import 'core/view360_call_config.dart';
 import 'core/view360_call_state.dart';
-import 'core/view360_logger.dart';
 import 'models/call_accept_response.dart';
 import 'models/call_action_event.dart';
 import 'models/call_end_response.dart';
@@ -124,6 +123,7 @@ class View360Call {
              userId: config.userId,
              deviceId: config.deviceId,
              deviceType: config.deviceType,
+             apnsEnv: config.apnsEnv,
            ),
        _liveKitService = liveKitService ?? LiveKitService(baseUrl: baseUrl) {
     _callService =
@@ -316,22 +316,13 @@ class View360Call {
           effectiveEmail.isNotEmpty &&
           effectiveBaseUrl != null) {
         try {
-          final regResponse = await _userService.registerUser(
+          await _userService.registerUser(
             name: effectiveName,
             email: effectiveEmail,
             baseUrl: effectiveBaseUrl,
             storeUserId: true,
           );
-          if (regResponse.hasUsableUser) {
-            View360Logger.debug(
-              'View360Call init: User resolved successfully (${regResponse.isAlreadyRegistered ? "existing" : "new"}). Stored ID: ${regResponse.data!.id}',
-            );
-          }
-        } catch (e, stackTrace) {
-          View360Logger.debug(
-            'View360Call init: User registration failed: $e\n$stackTrace',
-          );
-        }
+        } catch (_) {}
       }
 
       // 2. Resolve effective user ID (from parameter, registered user, config, or stored ID)
@@ -355,11 +346,7 @@ class View360Call {
         deviceId: deviceId ?? config.deviceId,
         deviceType: deviceType ?? config.deviceType,
       );
-    } catch (e, stackTrace) {
-      View360Logger.debug(
-        'View360Call FCM token retrieval failed: $e\n$stackTrace',
-      );
-    }
+    } catch (_) {}
 
     // 4. Generate LiveKit token via POST /token if room & participant are provided
     final effectiveRoomName = roomName ?? config.roomName;
@@ -378,19 +365,12 @@ class View360Call {
         effectiveBaseUrl != null &&
         effectiveBaseUrl.isNotEmpty) {
       try {
-        final tokenResponse = await _liveKitService.genLiveKitToken(
+        await _liveKitService.genLiveKitToken(
           roomName: effectiveRoomName,
           participantName: effectiveParticipantName,
           baseUrl: effectiveBaseUrl,
         );
-        View360Logger.debug(
-          'View360Call init: LiveKit token generated for room "${tokenResponse.roomName}" and participant "${tokenResponse.participantName}".',
-        );
-      } catch (e, stackTrace) {
-        View360Logger.debug(
-          'View360Call init: LiveKit token generation failed: $e\n$stackTrace',
-        );
-      }
+      } catch (_) {}
     }
 
     _fcmMessageHandler.setCancelCallback((callId) {
@@ -403,6 +383,7 @@ class View360Call {
     // Initialize native CallKit / notification action listeners
     CallNotificationService.initializeActionListeners(
       onAction: _handleCallAction,
+      onVoipToken: _onVoipToken,
     );
 
     _isInitialized = true;
@@ -412,17 +393,23 @@ class View360Call {
     final acceptedBeforeLaunch =
         await CallNotificationService.getAcceptedActiveCalls();
     for (final action in acceptedBeforeLaunch) {
-      View360Logger.debug(
-        'View360Call init: replaying accept for call ${action.callId} accepted before launch',
-      );
       await _handleCallAction(action);
     }
   }
 
-  Future<void> _handleCallAction(CallActionEvent action) async {
-    View360Logger.debug(
-      'View360Call CallAction received: ${action.actionType} for call ${action.callId}',
+  /// Re-registers the device when PushKit delivers or rotates the VoIP token
+  /// after the FCM token was already sent.
+  Future<void> _onVoipToken(String token) async {
+    final currentFcmToken = _fcmService.fcmToken;
+    final targetBaseUrl = _fcmService.baseUrl;
+    if (currentFcmToken == null || targetBaseUrl == null) return;
+    await _fcmService.registerTokenToServer(
+      fcmToken: currentFcmToken,
+      baseUrl: targetBaseUrl,
     );
+  }
+
+  Future<void> _handleCallAction(CallActionEvent action) async {
     onCallAction?.call(action);
 
     try {
@@ -463,11 +450,7 @@ class View360Call {
         case CallActionType.custom:
           break;
       }
-    } catch (e, stackTrace) {
-      View360Logger.debug(
-        'View360Call: automatic handling of ${action.actionType} for ${action.callId} failed: $e\n$stackTrace',
-      );
-    }
+    } catch (_) {}
   }
 
   /// Convenience helper to register the background message handler in the host app's `main()`:
@@ -499,19 +482,12 @@ class View360Call {
       if (Firebase.apps.isEmpty) {
         await Firebase.initializeApp();
       }
-    } catch (e) {
-      View360Logger.debug(
-        'View360Call backgroundMessageHandler: Firebase initialization: $e',
-      );
-    }
+    } catch (_) {}
 
     // 2. Handle call cancellation
     if (IncomingCallParser.isCancelCall(message.data)) {
       final callId = IncomingCallParser.parseCancelCallId(message.data);
       if (callId != null) {
-        View360Logger.debug(
-          'View360Call backgroundMessageHandler: call cancelled for $callId',
-        );
         await CallNotificationService.endCall(callId);
       }
       return;
@@ -519,18 +495,12 @@ class View360Call {
 
     // 3. Filter unrelated notifications
     if (!IncomingCallParser.isIncomingCall(message.data)) {
-      View360Logger.debug(
-        'View360Call backgroundMessageHandler: ignoring non-incoming-call message',
-      );
       return;
     }
 
     // 4. Parse and validate incoming-call payload
     try {
       final event = IncomingCallParser.parse(message.data);
-      View360Logger.debug(
-        'View360Call background incoming call received: ${event.callId} for room ${event.roomName}',
-      );
 
       // 5. Display native incoming-call notification and full-screen UI
       await CallNotificationService.showIncomingCall(event);
@@ -538,10 +508,7 @@ class View360Call {
       if (onBackgroundIncomingCall != null) {
         await onBackgroundIncomingCall!(event);
       }
-    } catch (e, stackTrace) {
-      View360Logger.debug(
-        'View360Call backgroundMessageHandler: Failed to parse incoming call payload: $e\n$stackTrace',
-      );
+    } catch (e) {
       rethrow;
     }
   }
@@ -777,9 +744,7 @@ class View360Call {
     if (disconnectRoom) {
       try {
         await disconnect();
-      } catch (e) {
-        View360Logger.debug('View360Call logout: disconnect failed: $e');
-      }
+      } catch (_) {}
     }
     await CallNotificationService.endAllCalls();
     _pendingAccepts.clear();

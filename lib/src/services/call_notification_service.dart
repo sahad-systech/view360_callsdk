@@ -4,7 +4,6 @@ import 'package:flutter_callkit_incoming/entities/entities.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import '../core/view360_logger.dart';
 import '../models/call_action_event.dart';
 import '../models/incoming_call_event.dart';
 
@@ -58,11 +57,7 @@ class CallNotificationService {
   static Future<void> markCallConnected(String callId) async {
     try {
       await FlutterCallkitIncoming.setCallConnected(callId);
-    } catch (e) {
-      View360Logger.debug(
-        'View360Call CallNotificationService: Failed to mark call $callId connected: $e',
-      );
-    }
+    } catch (_) {}
   }
 
   /// Returns calls the user already accepted on the native UI that are still
@@ -75,9 +70,6 @@ class CallNotificationService {
           await (customActiveCallsProvider ??
               FlutterCallkitIncoming.activeCalls)();
     } catch (e) {
-      View360Logger.debug(
-        'View360Call CallNotificationService: activeCalls() failed: $e',
-      );
       return const [];
     }
     if (raw is! List) return const [];
@@ -196,10 +188,7 @@ class CallNotificationService {
         await FlutterCallkitIncoming.showCallkitIncoming(params);
       }
       return true;
-    } catch (e, stackTrace) {
-      View360Logger.debug(
-        'View360Call CallNotificationService: Failed to display incoming call UI: $e\n$stackTrace',
-      );
+    } catch (e) {
       return false;
     }
   }
@@ -217,11 +206,7 @@ class CallNotificationService {
     }
     try {
       await FlutterCallkitIncoming.endCall(callId);
-    } catch (e) {
-      View360Logger.debug(
-        'View360Call CallNotificationService: Failed to end call $callId: $e',
-      );
-    }
+    } catch (_) {}
   }
 
   /// Dismisses all active call notifications.
@@ -230,11 +215,7 @@ class CallNotificationService {
     _acceptedFromNativeUi.clear();
     try {
       await FlutterCallkitIncoming.endAllCalls();
-    } catch (e) {
-      View360Logger.debug(
-        'View360Call CallNotificationService: Failed to end all calls: $e',
-      );
-    }
+    } catch (_) {}
   }
 
   static void _cleanExpiredDismissalSuppressions() {
@@ -263,6 +244,7 @@ class CallNotificationService {
   /// Initializes the listener for CallKit user actions (Accept, Decline, Timeout, Ended).
   static void initializeActionListeners({
     void Function(CallActionEvent action)? onAction,
+    void Function(String token)? onVoipToken,
   }) {
     if (_callEventSubscription != null) return;
 
@@ -271,6 +253,15 @@ class CallNotificationService {
         CallEvent? callEvent,
       ) {
         if (callEvent == null) return;
+        // Carries no call id, so it is not a call action.
+        if (callEvent.event == Event.actionDidUpdateDevicePushTokenVoip) {
+          final body = callEvent.body;
+          if (body is Map) {
+            final token = body['deviceTokenVoIP']?.toString() ?? '';
+            if (token.isNotEmpty) onVoipToken?.call(token);
+          }
+          return;
+        }
         final action = _mapCallEvent(callEvent);
         if (action != null) {
           if (_shouldSuppressAction(action)) {
@@ -289,11 +280,7 @@ class CallNotificationService {
           }
         }
       });
-    } catch (e) {
-      View360Logger.debug(
-        'View360Call CallNotificationService: onEvent listener setup error: $e',
-      );
-    }
+    } catch (_) {}
   }
 
   static CallActionEvent? _mapCallEvent(CallEvent callEvent) {
@@ -357,9 +344,6 @@ class CallNotificationService {
 
       return notifStatus.isGranted;
     } catch (e) {
-      View360Logger.debug(
-        'View360Call CallNotificationService: Error requesting permissions: $e',
-      );
       return false;
     }
   }
