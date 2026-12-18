@@ -1,7 +1,7 @@
 name: view360_call
 description: "Flutter SDK for View360 audio calls: LiveKit media, FCM call pushes, native incoming-call UI (CallKit / full-screen notification) and the View360 call lifecycle APIs."
 version: 0.0.1
-publish_to: none
+publish_to: https://github.com/sahad-systech/view360_callsdk.git
 
 environment:
   sdk: ^3.10.0

@@ -107,7 +107,7 @@ void initState() {
 
   call = View360Call(
     config: View360CallConfig(
-      apiBaseUrl: 'https://51.170.91.54',
+      apiBaseUrl: 'https://xx.xxx.xx.xx',
       userName: 'usera',               // registers the user on init
       userEmail: 'usera@example.com',
       roomName: 'demo',                // fetches a LiveKit token on init
