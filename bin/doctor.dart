@@ -11,7 +11,6 @@ const _androidPermissions = [
   'ACCESS_NETWORK_STATE',
   'CHANGE_NETWORK_STATE',
   'RECORD_AUDIO',
-  'CAMERA',
   'MODIFY_AUDIO_SETTINGS',
   'POST_NOTIFICATIONS',
   'USE_FULL_SCREEN_INTENT',
@@ -31,9 +30,7 @@ const _iosBackgroundModes = ['fetch', 'remote-notification', 'voip', 'audio'];
 
 const _iosUsageStrings = {
   'NSMicrophoneUsageDescription':
-      'This app requires microphone access for audio/video calling.',
-  'NSCameraUsageDescription':
-      'This app requires camera access for video calling.',
+      'This app requires microphone access for voice calling.',
 };
 
 int _problems = 0;

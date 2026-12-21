@@ -1,6 +1,6 @@
 # view360_call
 
-A Flutter SDK for audio/video calls. It uses:
+A Flutter SDK for audio calls. It uses:
 
 - **LiveKit** for the call itself
 - **Firebase Cloud Messaging (FCM)** to tell the phone a call is coming
@@ -19,71 +19,9 @@ A Flutter SDK for audio/video calls. It uses:
 
 ## Setup
 
-> **Shortcut:** run `dart run view360_call:doctor` in your app folder to check the setup below.
-> Add `--fix` to fill in missing Android permissions and iOS `Info.plist` keys.
-> Push capability, the APNs key and the Firebase config files still have to be done by hand.
+> Android manifest and iOS `Info.plist` setup is in **Platform configuration** at the end of this file. Do it before running the app.
 
-### 1. Android
-
-In `android/app/src/main/AndroidManifest.xml`, add these inside `<manifest>`:
-
-```xml
-<uses-permission android:name="android.permission.INTERNET" />
-<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-<uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-<uses-permission android:name="android.permission.RECORD_AUDIO" />
-<uses-permission android:name="android.permission.CAMERA" />
-<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-<uses-permission android:name="android.permission.VIBRATE" />
-<uses-permission android:name="android.permission.WAKE_LOCK" />
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-```
-
-Inside `<application>`, set these on your `MainActivity` and add the service:
-
-```xml
-<activity
-    android:name=".MainActivity"
-    android:exported="true"
-    android:launchMode="singleTop"
-    android:showWhenLocked="true"
-    android:turnScreenOn="true"
-    ... />
-
-<service
-    android:name="com.hiennv.flutter_callkit_incoming.CallkitIncomingService"
-    android:foregroundServiceType="phoneCall|microphone"
-    android:exported="false" />
-```
-
-### 2. iOS
-
-In `ios/Runner/Info.plist`:
-
-```xml
-<key>UIBackgroundModes</key>
-<array>
-    <string>fetch</string>
-    <string>remote-notification</string>
-    <string>voip</string>
-    <string>audio</string>
-</array>
-<key>NSMicrophoneUsageDescription</key>
-<string>This app requires microphone access for audio/video calling.</string>
-<key>NSCameraUsageDescription</key>
-<string>This app requires camera access for video calling.</string>
-```
-
-In Xcode, under **Signing & Capabilities**:
-
-1. Add **Push Notifications**.
-2. Add **Background Modes** and tick **Voice over IP**, **Audio, AirPlay, and Picture in Picture**, and **Remote notifications**.
-
-### 3. `main()`
+### 1. `main()`
 
 Register the background handler before `runApp`:
 
@@ -96,7 +34,7 @@ void main() async {
 }
 ```
 
-### 4. Create and initialize the SDK
+### 2. Create and initialize the SDK
 
 ```dart
 late final View360Call call;
@@ -180,23 +118,6 @@ The SDK logs only the initiate-call and FCM-token registration APIs, and only in
 
 ---
 
-## Backend endpoints the SDK calls
-
-| Endpoint | Purpose | SDK method |
-|---|---|---|
-| `POST /api/users/register` | Register a user (`name`, `email`) and store the returned `id` | `call.registerUser` |
-| `POST /api/users/fcm-token` | Save the device token (`userId`, `fcmToken`, `deviceType`, `deviceId`) | automatic |
-| `POST /token` | Get a LiveKit token (`roomName`, `participantName`) → `serverUrl`, `token` | `call.genLiveKitToken` |
-| `POST /api/calls/initiate` | Start a call (`receiverId`) → `callId`, `roomName`, `status` | `call.initiateCall` |
-| `POST /api/calls/accept` | Accept a call (`callId`) | `call.acceptCall` |
-| `POST /api/calls/reject` | Reject a call (`callId`) | `call.rejectCall` |
-| `POST /api/calls/end` | End a call (`callId`), returns the duration | `call.endCall` |
-| `POST /api/calls/cancel` | Cancel a ringing call (`callId`) | `call.cancelCall` |
-
-The `/api/calls/*` endpoints authenticate with `Authorization: Bearer <token or userId>` or `x-user-id: <userId>`.
-
----
-
 ## Push messages your backend must send
 
 Send both as **data-only** messages (no `notification` block) with `priority: "high"`. Otherwise Android will not run the SDK's handler while the app is in the background.
@@ -241,3 +162,70 @@ Send this when the caller hangs up before the receiver answers. The SDK dismisse
 ```
 
 The `callId` must match the one from the incoming-call push.
+
+---
+
+## Platform configuration (Android manifest and iOS Info.plist)
+
+Do this before running the app. `dart run view360_call:doctor` checks it, and `--fix` fills in missing Android permissions and iOS `Info.plist` keys.
+
+### Android
+
+In `android/app/src/main/AndroidManifest.xml`, add these inside `<manifest>`:
+
+```xml
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+<uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+<uses-permission android:name="android.permission.VIBRATE" />
+<uses-permission android:name="android.permission.WAKE_LOCK" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+```
+
+Inside `<application>`, set these on your `MainActivity` and add the service:
+
+```xml
+<activity
+    android:name=".MainActivity"
+    android:exported="true"
+    android:launchMode="singleTop"
+    android:showWhenLocked="true"
+    android:turnScreenOn="true"
+    ... />
+
+<service
+    android:name="com.hiennv.flutter_callkit_incoming.CallkitIncomingService"
+    android:foregroundServiceType="phoneCall|microphone"
+    android:exported="false" />
+```
+
+On Android 14 and later, `USE_FULL_SCREEN_INTENT` may need to be granted by the user in system settings for the ringing screen to appear over the lock screen. Also add your `google-services.json` (Firebase) to `android/app/`.
+
+### iOS
+
+In `ios/Runner/Info.plist`:
+
+```xml
+<key>UIBackgroundModes</key>
+<array>
+    <string>fetch</string>
+    <string>remote-notification</string>
+    <string>voip</string>
+    <string>audio</string>
+</array>
+<key>NSMicrophoneUsageDescription</key>
+<string>This app requires microphone access for voice calling.</string>
+```
+
+In Xcode, under **Signing & Capabilities**:
+
+1. Add **Push Notifications**.
+2. Add **Background Modes** and tick **Voice over IP**, **Audio, AirPlay, and Picture in Picture**, and **Remote notifications**.
+
+On iOS the SDK also registers a PushKit (VoIP) token together with `apnsEnv` (see Config options). Your backend must use it to send VoIP pushes through APNs, and `apnsEnv` must match the environment of the build.
