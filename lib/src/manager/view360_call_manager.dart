@@ -12,6 +12,7 @@ import '../services/call_notification_service.dart';
 import '../services/push_notification_service.dart';
 import '../view360_call.dart';
 import 'view360_call_ui.dart';
+import '../ui/view360_default_call_ui.dart';
 
 /// Owns the full call lifecycle on top of [View360Call]: initialization,
 /// incoming/outgoing flow, accept/reject/end orchestration, duplicate and
@@ -25,7 +26,10 @@ class View360CallManager extends ChangeNotifier {
     this.apiBaseUrl,
     this.autoConnectOnAccept = false,
     String fallbackUserId = '',
-  }) : _currentUserId = fallbackUserId;
+  }) : _currentUserId = fallbackUserId {
+    final defaultUi = ui;
+    if (defaultUi is View360DefaultCallUi) defaultUi.manager = this;
+  }
 
   /// Presentation layer used for every call screen and error message.
   View360CallUi ui;

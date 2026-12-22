@@ -79,6 +79,28 @@ void dispose() {
 
 ---
 
+## Default call screens
+
+The SDK ships ready-made incoming, connecting and in-call screens. Pass them as `ui` and write no call UI yourself:
+
+```dart
+final navigatorKey = GlobalKey<NavigatorState>(); // also give it to MaterialApp
+
+final manager = View360CallManager(
+  ui: View360DefaultCallUi(
+    navigatorKey: navigatorKey,
+    fontFamily: 'Inter', // optional
+    theme: const View360CallTheme(accent: Color(0xFFFF6A00)), // optional
+  ),
+  apiBaseUrl: '...',
+  serverUrl: '...',
+);
+```
+
+`View360CallTheme` has defaults for every color (background, surface, border, textSecondary, accent, accept, danger, ...), so override only what you need. Call-state chips keep fixed colors. For fully custom screens, implement `View360CallUi` instead.
+
+---
+
 ## Using the SDK
 
 ### Start a call
