@@ -30,3 +30,10 @@ export 'src/ui/incoming_call_screen.dart';
 export 'src/ui/view360_call_theme.dart';
 export 'src/ui/view360_default_call_ui.dart';
 export 'src/view360_call.dart';
+
+/// Entry point of the headless Flutter engine that `View360CallAppDelegate`
+/// (iOS) starts when a VoIP push arrives before the UI engine exists. It only
+/// hosts the CallKit plugin, so there is nothing to run. Hosts need not
+/// reference it.
+@pragma('vm:entry-point')
+void view360CallBackgroundMain() {}

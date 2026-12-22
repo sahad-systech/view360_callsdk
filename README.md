@@ -250,4 +250,21 @@ In Xcode, under **Signing & Capabilities**:
 1. Add **Push Notifications**.
 2. Add **Background Modes** and tick **Voice over IP**, **Audio, AirPlay, and Picture in Picture**, and **Remote notifications**.
 
+In `ios/Runner/AppDelegate.swift`, subclass the SDK's `View360CallAppDelegate`. It registers for VoIP pushes, reports every push to CallKit, starts the headless engine and bridges the CallKit audio session to WebRTC, so you write none of that:
+
+```swift
+import Flutter
+import UIKit
+import view360_call
+
+@main
+@objc class AppDelegate: View360CallAppDelegate, FlutterImplicitEngineDelegate {
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+  }
+}
+```
+
+If you register plugins in `didFinishLaunchingWithOptions` instead, override it and call `super`. To change the name CallKit shows, override `callKitAppName`. It has to be an AppDelegate base class because the CallKit plugin only reports audio-session changes to `UIApplication.shared.delegate`. The Dart entry point for the headless engine is part of the SDK, so you no longer define `voipBackgroundMain`.
+
 On iOS the SDK also registers a PushKit (VoIP) token together with `apnsEnv` (see Config options). Your backend must use it to send VoIP pushes through APNs, and `apnsEnv` must match the environment of the build.
