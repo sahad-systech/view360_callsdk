@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../core/view360_call_config.dart';
 import '../core/view360_call_state.dart';
@@ -10,6 +10,7 @@ import '../models/call_status_response.dart';
 import '../models/incoming_call_event.dart';
 import '../services/call_notification_service.dart';
 import '../services/push_notification_service.dart';
+import '../services/user_storage.dart';
 import '../view360_call.dart';
 import 'view360_call_ui.dart';
 import '../ui/view360_default_call_ui.dart';
@@ -108,6 +109,24 @@ class View360CallManager extends ChangeNotifier {
     });
   }
 
+  /// Tells the user the microphone is denied. The default UI adds a button
+  /// that opens system settings; a custom [View360CallUi] gets the plain
+  /// message (which already says where to enable it).
+  void _showMicrophoneDenied() {
+    const message =
+        'Microphone access is needed to place calls. Enable it in Settings.';
+    final currentUi = ui;
+    if (currentUi is View360DefaultCallUi) {
+      currentUi.showErrorWithAction(
+        message,
+        actionLabel: 'Settings',
+        onAction: CallNotificationService.openSettings,
+      );
+    } else {
+      showErrorFeedback(message);
+    }
+  }
+
   void showErrorFeedback(String message) {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return;
@@ -136,6 +155,43 @@ class View360CallManager extends ChangeNotifier {
   }
 
   // --- Initialization ---
+
+  bool _started = false;
+
+  /// One-call startup for `main()`. Call it right after `runApp`, once
+  /// `Firebase.initializeApp` has completed. It:
+  ///
+  /// 1. registers the SDK's FCM background handler,
+  /// 2. gives [navigatorKey] to the default call UI (pass the same key as
+  ///    `MaterialApp.navigatorKey`; ignored for a custom [View360CallUi],
+  ///    which owns its own navigation), and
+  /// 3. if a user was registered on an earlier run, initializes the SDK after
+  ///    the first frame. That attaches the CallKit listeners and replays a call
+  ///    accepted from the lock screen while the app was terminated, which
+  ///    navigates to the call screen.
+  ///
+  /// With no stored user it does nothing more; call [initialize] after sign-in.
+  /// Safe to call more than once.
+  Future<void> start({GlobalKey<NavigatorState>? navigatorKey}) async {
+    final defaultUi = ui;
+    if (navigatorKey != null && defaultUi is View360DefaultCallUi) {
+      defaultUi.navigatorKey = navigatorKey;
+    }
+    if (_started) return;
+    _started = true;
+
+    await View360Call.initializeBackgroundHandler();
+
+    final storedUserId = await UserStorage().getUserId();
+    if (storedUserId == null || storedUserId.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      initialize(
+        userId: storedUserId,
+        registerUserOnInit: false,
+        requestPermissionsOnInit: false,
+      );
+    });
+  }
 
   /// Initializes the SDK: registers the user (when name and email are given),
   /// registers the FCM token and requests permissions. Safe to call repeatedly.
@@ -238,7 +294,10 @@ class View360CallManager extends ChangeNotifier {
     }
   }
 
-  /// Requests notification, microphone and full-screen-intent permissions.
+  /// Requests notification and (optionally) microphone permission. The SDK
+  /// already asks at the right moments (notifications on [initialize],
+  /// microphone before an outgoing call and when joining a room), so hosts
+  /// rarely need to call this.
   Future<bool> requestPermissions({bool includeMicrophone = true}) =>
       CallNotificationService.requestPermissions(
         includeMicrophone: includeMicrophone,
@@ -441,6 +500,14 @@ class View360CallManager extends ChangeNotifier {
   }) async {
     final call = _call;
     if (call == null || _isConnectionScreenOpen || _isActiveScreenOpen) return;
+
+    // Ask for the microphone before the callee's phone rings, not after.
+    if (!await CallNotificationService.ensureMicrophonePermission()) {
+      _showMicrophoneDenied();
+      return;
+    }
+    if (_isConnectionScreenOpen || _isActiveScreenOpen) return;
+
     final token = ++_connectionRouteToken;
     final closed = ui.showConnection(
       call: call,

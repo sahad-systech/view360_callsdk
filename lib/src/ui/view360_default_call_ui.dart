@@ -139,7 +139,15 @@ class View360DefaultCallUi implements View360CallUi {
   void dismissActive() => _pop();
 
   @override
-  void showError(String message) {
+  void showError(String message) => showErrorWithAction(message);
+
+  /// Like [showError], with an optional action button on the snackbar (for
+  /// example "Settings" to fix a denied permission).
+  void showErrorWithAction(
+    String message, {
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
     final context = navigatorKey?.currentContext;
     if (context == null) return;
     ScaffoldMessenger.maybeOf(context)
@@ -149,6 +157,13 @@ class View360DefaultCallUi implements View360CallUi {
           content: Text(message),
           backgroundColor: theme.dangerDark,
           behavior: SnackBarBehavior.floating,
+          action: actionLabel != null && onAction != null
+              ? SnackBarAction(
+                  label: actionLabel,
+                  textColor: Colors.white,
+                  onPressed: onAction,
+                )
+              : null,
         ),
       );
   }

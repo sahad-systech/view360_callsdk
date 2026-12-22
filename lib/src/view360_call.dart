@@ -290,7 +290,10 @@ class View360Call {
     required bool requestPermissionsOnInit,
   }) async {
     if (requestPermissionsOnInit) {
-      await requestPermissions();
+      // Notifications are needed to ring while the app is closed. The
+      // microphone is asked right before a call is placed or joined instead,
+      // so the user sees that prompt in context.
+      await requestPermissions(includeMicrophone: false);
     }
 
     final effectiveBaseUrl =

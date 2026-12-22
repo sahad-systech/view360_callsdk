@@ -348,6 +348,33 @@ class CallNotificationService {
     }
   }
 
+  /// Ensures microphone permission, asking the user if it is undecided.
+  ///
+  /// Returns `false` when it was denied (or is permanently denied, in which
+  /// case the user has to enable it in system settings). Platforms without
+  /// `permission_handler` support return `true` so LiveKit can handle capture.
+  static Future<bool> ensureMicrophonePermission() async {
+    try {
+      var status = await Permission.microphone.status;
+      if (!status.isGranted) {
+        status = await Permission.microphone.request();
+      }
+      return status.isGranted;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Opens the app's page in system settings, where the user can re-enable a
+  /// denied permission.
+  static Future<bool> openSettings() async {
+    try {
+      return await openAppSettings();
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Resets resources and listeners.
   static void dispose() {
     _callEventSubscription?.cancel();

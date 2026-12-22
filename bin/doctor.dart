@@ -1,25 +1,11 @@
 // Checks (and optionally fixes) the native setup a host app needs for
-// view360_call: Android permissions/activity flags and iOS Info.plist keys.
+// view360_call: Android MainActivity flags and iOS Info.plist keys. (Android permissions
+// are merged in from the SDK's own manifest.)
 //
 //   dart run view360_call:doctor            # report only
 //   dart run view360_call:doctor --fix      # add what is missing
 //   dart run view360_call:doctor path/to/app
 import 'dart:io';
-
-const _androidPermissions = [
-  'INTERNET',
-  'ACCESS_NETWORK_STATE',
-  'CHANGE_NETWORK_STATE',
-  'RECORD_AUDIO',
-  'MODIFY_AUDIO_SETTINGS',
-  'POST_NOTIFICATIONS',
-  'USE_FULL_SCREEN_INTENT',
-  'VIBRATE',
-  'WAKE_LOCK',
-  'FOREGROUND_SERVICE',
-  'FOREGROUND_SERVICE_PHONE_CALL',
-  'FOREGROUND_SERVICE_MICROPHONE',
-];
 
 const _activityAttributes = {
   'android:showWhenLocked': 'true',
@@ -87,21 +73,6 @@ void _checkAndroid(Directory root, bool fix) {
   var xml = file.readAsStringSync();
   var changed = false;
 
-  for (final p in _androidPermissions) {
-    final name = 'android.permission.$p';
-    if (xml.contains('"$name"')) continue;
-    if (fix) {
-      xml = xml.replaceFirstMapped(
-        RegExp(r'(<manifest[^>]*>)'),
-        (m) => '${m[1]}\n    <uses-permission android:name="$name"/>',
-      );
-      changed = true;
-      _fixedMsg('added permission $p');
-    } else {
-      _problem('missing permission $p');
-    }
-  }
-
   final activity = RegExp(
     r'<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*>',
   ).firstMatch(xml);
@@ -127,7 +98,7 @@ void _checkAndroid(Directory root, bool fix) {
   }
 
   if (changed) file.writeAsStringSync(xml);
-  if (_problems == 0 && !changed) _ok('manifest permissions and activity flags');
+  if (_problems == 0 && !changed) _ok('MainActivity flags (permissions come from the SDK manifest)');
 
   final gs = File('${root.path}/android/app/google-services.json');
   gs.existsSync()

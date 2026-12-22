@@ -23,16 +23,22 @@ A Flutter SDK for audio calls. It uses:
 
 ### 1. `main()`
 
-Register the background handler before `runApp`:
+With a `View360CallManager` (see "Default call screens" below), start the SDK right after `runApp`:
 
 ```dart
+final navigatorKey = GlobalKey<NavigatorState>(); // same key as MaterialApp
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
-  await View360Call.initializeBackgroundHandler();
-  runApp(const MyApp());
+  runApp(MyApp(navigatorKey: navigatorKey));
+  await manager.start(navigatorKey: navigatorKey);
 }
 ```
+
+`start` registers the FCM background handler, gives the navigator key to the default call UI, and, if a user registered on an earlier run, initializes the SDK after the first frame. That replays a call accepted from the lock screen while the app was terminated. With a custom `View360CallUi` the key argument is ignored.
+
+Using `View360Call` directly instead of the manager? Call `await View360Call.initializeBackgroundHandler();` before `runApp`.
 
 ### 2. Create and initialize the SDK
 
@@ -98,6 +104,17 @@ final manager = View360CallManager(
 ```
 
 `View360CallTheme` has defaults for every color (background, surface, border, textSecondary, accent, accept, danger, ...), so override only what you need. Call-state chips keep fixed colors. For fully custom screens, implement `View360CallUi` instead.
+
+---
+
+## Permissions at runtime
+
+The SDK asks at the moment it needs each permission, so the host writes no permission code:
+
+- **Notifications:** on `initialize()`, so calls can ring while the app is closed.
+- **Microphone:** just before an outgoing call opens (a denial shows an error with a Settings button, and no call is placed) and again when joining a room, which covers calls accepted from the lock screen.
+
+`initialize(requestPermissionsOnInit: false)` skips the notification prompt (the manager's `start()` does this for a restored user). `requestPermissions()` is still available if you want to ask earlier, for example during onboarding. If the user permanently denies the microphone, they must enable it in system settings.
 
 ---
 
@@ -189,28 +206,13 @@ The `callId` must match the one from the incoming-call push.
 
 ## Platform configuration (Android manifest and iOS Info.plist)
 
-Do this before running the app. `dart run view360_call:doctor` checks it, and `--fix` fills in missing Android permissions and iOS `Info.plist` keys.
+Do this before running the app. `dart run view360_call:doctor` checks it, and `--fix` sets the missing `MainActivity` flags and iOS `Info.plist` keys.
 
 ### Android
 
-In `android/app/src/main/AndroidManifest.xml`, add these inside `<manifest>`:
+The SDK's own manifest is merged into your app, so you add **no permissions and no services**. It brings audio, network, Bluetooth, notification, full-screen-intent and foreground-service (phone call, microphone) permissions, and the CallKit plugin adds its call services and activities.
 
-```xml
-<uses-permission android:name="android.permission.INTERNET" />
-<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-<uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-<uses-permission android:name="android.permission.RECORD_AUDIO" />
-<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-<uses-permission android:name="android.permission.VIBRATE" />
-<uses-permission android:name="android.permission.WAKE_LOCK" />
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-```
-
-Inside `<application>`, set these on your `MainActivity` and add the service:
+The one thing left is your `MainActivity`, so the app can open over the lock screen when a call is accepted:
 
 ```xml
 <activity
@@ -220,12 +222,9 @@ Inside `<application>`, set these on your `MainActivity` and add the service:
     android:showWhenLocked="true"
     android:turnScreenOn="true"
     ... />
-
-<service
-    android:name="com.hiennv.flutter_callkit_incoming.CallkitIncomingService"
-    android:foregroundServiceType="phoneCall|microphone"
-    android:exported="false" />
 ```
+
+The SDK does not declare `CAMERA`. If your app makes video calls, add it yourself.
 
 On Android 14 and later, `USE_FULL_SCREEN_INTENT` may need to be granted by the user in system settings for the ringing screen to appear over the lock screen. Also add your `google-services.json` (Firebase) to `android/app/`.
 

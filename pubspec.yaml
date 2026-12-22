@@ -31,6 +31,9 @@ dev_dependencies:
 flutter:
   plugin:
     platforms:
+      android:
+        package: com.view360.call
+        pluginClass: View360CallPlugin
       ios:
         pluginClass: View360CallPlugin
 
