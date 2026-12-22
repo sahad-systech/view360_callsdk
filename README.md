@@ -118,6 +118,57 @@ The SDK logs only the initiate-call and FCM-token registration APIs, and only in
 
 ---
 
+## Call screens
+
+`View360CallManager` runs the whole call flow (ringing, accept, connecting, in call, hang-up) and shows a screen for each step. The SDK ships ready-made screens, so a host app only needs its navigator key:
+
+```dart
+final navigatorKey = GlobalKey<NavigatorState>();
+
+final calls = View360CallManager(
+  ui: View360DefaultCallUi(navigatorKey: navigatorKey),
+  serverUrl: 'wss://livekit.example.com',
+  apiBaseUrl: 'https://api.example.com',
+);
+
+// Use the same key on your app.
+MaterialApp(navigatorKey: navigatorKey, home: const HomePage());
+
+// After sign-in:
+await calls.initialize(userId: currentUser.id);
+
+// Place a call: shows the connecting screen, then the in-call screen.
+await calls.openOutgoingConnection(
+  targetUserId: '9587',
+  participantName: currentUser.name,
+);
+```
+
+The screens use `package:material_ui`. Your app needs a `MaterialApp` from `material_ui` (it provides the `ScaffoldMessenger` used for error messages).
+
+### Restyle
+
+```dart
+View360DefaultCallUi(
+  navigatorKey: navigatorKey,
+  appName: 'Acme',                        // "Acme Voice Call" on the ringing screen
+  theme: View360CallTheme(
+    accent: const Color(0xFF7C3AED),
+    danger: const Color(0xFFE11D48),
+    fontFamily: 'Inter',                  // a font bundled with your app, or:
+    // textStyleBuilder: (s) => GoogleFonts.inter(textStyle: s),
+  ),
+  ringTimeout: const Duration(seconds: 30), // outgoing call gives up after this
+  showRoomName: false,                    // true shows the LiveKit room, for debugging
+)
+```
+
+### Your own screens
+
+For a fully custom look, implement `View360CallUi` (`showIncoming`, `showConnection`, `showActive`, their `dismiss…` methods and `showError`) and pass it as `ui`. The SDK's screens (`View360IncomingCallScreen`, `View360CallConnectionScreen`, `View360ActiveCallScreen`) are exported, so you can reuse some of them. If your UI needs the manager, also implement `View360CallManagerAware`; the manager then hands itself to your UI.
+
+---
+
 ## Push messages your backend must send
 
 Send both as **data-only** messages (no `notification` block) with `priority: "high"`. Otherwise Android will not run the SDK's handler while the app is in the background.

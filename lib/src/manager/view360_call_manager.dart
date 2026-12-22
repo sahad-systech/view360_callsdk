@@ -13,6 +13,13 @@ import '../services/push_notification_service.dart';
 import '../view360_call.dart';
 import 'view360_call_ui.dart';
 
+/// Implemented by a [View360CallUi] that needs the manager driving it, such as
+/// `View360DefaultCallUi`, whose screens accept, reject and end calls through
+/// it. The manager calls [attachManager] whenever the UI is assigned.
+abstract interface class View360CallManagerAware {
+  void attachManager(View360CallManager manager);
+}
+
 /// Owns the full call lifecycle on top of [View360Call]: initialization,
 /// incoming/outgoing flow, accept/reject/end orchestration, duplicate and
 /// stale-event suppression, and screen sequencing through a [View360CallUi].
@@ -20,15 +27,29 @@ import 'view360_call_ui.dart';
 /// Hosts create one instance, call [initialize], and listen for changes.
 class View360CallManager extends ChangeNotifier {
   View360CallManager({
-    required this.ui,
+    required View360CallUi ui,
     this.serverUrl,
     this.apiBaseUrl,
     this.autoConnectOnAccept = false,
     String fallbackUserId = '',
-  }) : _currentUserId = fallbackUserId;
+  }) : _ui = ui,
+       _currentUserId = fallbackUserId {
+    _attachUi(ui);
+  }
+
+  View360CallUi _ui;
 
   /// Presentation layer used for every call screen and error message.
-  View360CallUi ui;
+  View360CallUi get ui => _ui;
+
+  set ui(View360CallUi value) {
+    _ui = value;
+    _attachUi(value);
+  }
+
+  void _attachUi(View360CallUi ui) {
+    if (ui case final View360CallManagerAware aware) aware.attachManager(this);
+  }
 
   /// LiveKit server URL passed to [View360CallConfig.serverUrl].
   final String? serverUrl;
